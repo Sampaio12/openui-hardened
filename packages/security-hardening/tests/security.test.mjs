@@ -1,0 +1,310 @@
+/**
+ * Security regression tests for the openui-hardened fork.
+ *
+ * Run:  node --test packages/security-hardening/tests/
+ * (from the repo root of this fork; plain Node, no dependencies.)
+ *
+ * These tests import ONLY the fork's own security modules (written for this
+ * fork) and read the patched upstream files as TEXT for static assertions.
+ * They never import or execute upstream code.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  webUrl,
+  safeUrl,
+  mediaUrl,
+  toCssUrl,
+  validateOpenUrl,
+  openUrl,
+  isSafeHref,
+  hasDangerousScheme,
+} from "../src/urlGuard.mjs";
+import { isSafeMemberField, safeMemberGet, safeIndexGet } from "../src/memberGuard.mjs";
+import {
+  validateApiBaseUrl,
+  validateGithubRepo,
+  resolveWithin,
+  parseSseData,
+  validateChatBody,
+  isAuthorizedBearer,
+} from "../src/serverGuards.mjs";
+import { stripMermaidDirectives, sanitizeSvg } from "../src/svgGuard.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const patched = (rel) => join(ROOT, "patched", rel);
+const read = (rel) => readFileSync(patched(rel), "utf8");
+
+// ── urlGuard ───────────────────────────────────────────────────────────────
+
+test("webUrl: only absolute http(s) passes", () => {
+  assert.equal(webUrl("https://example.com/a"), "https://example.com/a");
+  assert.equal(webUrl("http://localhost:3000/x"), "http://localhost:3000/x");
+  assert.equal(webUrl("javascript:alert(1)"), null);
+  assert.equal(webUrl("JaVaScRiPt:alert(1)"), null);
+  assert.equal(webUrl("java\tscript:alert(1)"), null); // control-char obfuscation
+  assert.equal(webUrl("data:text/html,<script>alert(1)</script>"), null);
+  assert.equal(webUrl("vbscript:msgbox(1)"), null);
+  assert.equal(webUrl("file:///etc/passwd"), null);
+  assert.equal(webUrl("/relative/path"), null); // must not resolve against host app
+  assert.equal(webUrl("//evil.com/x"), null); // protocol-relative
+  assert.equal(webUrl(""), null);
+  assert.equal(webUrl(null), null);
+  assert.equal(webUrl("   https://example.com  "), "https://example.com");
+});
+
+test("safeUrl is the same policy as webUrl", () => {
+  assert.equal(safeUrl("https://example.com"), "https://example.com");
+  assert.equal(safeUrl("javascript:alert(1)"), null);
+});
+
+test("openUrl: validates and always uses noopener,noreferrer", () => {
+  const calls = [];
+  const opener = (url, target, features) => {
+    calls.push({ url, target, features });
+    return {};
+  };
+  assert.notEqual(openUrl("https://example.com", opener), null);
+  assert.deepEqual(calls[0], {
+    url: "https://example.com",
+    target: "_blank",
+    features: "noopener,noreferrer",
+  });
+  assert.equal(openUrl("javascript:alert(1)", opener), null);
+  assert.equal(openUrl("data:text/html,hi", opener), null);
+  assert.equal(calls.length, 1); // rejected URLs never reach window.open
+});
+
+test("mediaUrl: images only — no text/html, no svg+xml script carrier", () => {
+  assert.equal(mediaUrl("https://cdn.example/a.png"), "https://cdn.example/a.png");
+  assert.ok(mediaUrl("data:image/png;base64,iVBORw0KGgo=").startsWith("data:image/png"));
+  assert.equal(mediaUrl("data:text/html,<script>alert(1)</script>"), null);
+  assert.equal(mediaUrl("data:text/html;base64,PHNjcmlwdD4="), null);
+  assert.equal(mediaUrl("data:image/svg+xml,<svg onload=alert(1)>"), null);
+  assert.equal(mediaUrl("javascript:alert(1)"), null);
+});
+
+test("toCssUrl: quoted + escaped, never raw interpolation", () => {
+  assert.equal(toCssUrl("https://cdn.example/a.png"), 'url("https://cdn.example/a.png")');
+  const evil = 'https://x.example/a.png"); background:url(https://evil.example/pwn';
+  const css = toCssUrl(evil);
+  assert.ok(css.startsWith('url("https://x.example/a.png'));
+  assert.ok(!css.includes('"); background'));
+  assert.equal(toCssUrl("javascript:alert(1)"), undefined);
+  assert.equal(toCssUrl("data:text/html,x"), undefined);
+});
+
+test("isSafeHref / hasDangerousScheme agree on the dangerous set", () => {
+  for (const bad of ["javascript:alert(1)", "data:text/html,x", "vbscript:x", "file:///etc/passwd"]) {
+    assert.equal(isSafeHref(bad), false);
+    assert.equal(hasDangerousScheme(bad), true);
+  }
+  assert.equal(isSafeHref("https://example.com"), true);
+  assert.equal(hasDangerousScheme("https://example.com"), false);
+});
+
+// ── memberGuard ────────────────────────────────────────────────────────────
+
+test("evaluator member access: __proto__/constructor/prototype are unreadable", () => {
+  for (const f of ["__proto__", "constructor", "prototype", "__PROTO__", " constructor "]) {
+    assert.equal(isSafeMemberField(f), false, f);
+  }
+  for (const f of ["name", "length", "id", "title"]) {
+    assert.equal(isSafeMemberField(f), true, f);
+  }
+  const victim = { name: "x" };
+  assert.equal(safeMemberGet(victim, "__proto__"), null);
+  assert.equal(safeMemberGet(victim, "constructor"), null);
+  assert.equal(safeMemberGet(victim, "name"), "x");
+  assert.equal(safeMemberGet({ a: 1 }, "__proto__"), null);
+  assert.deepEqual(safeMemberGet([{ id: 1 }, { id: 2 }], "id"), [1, 2]);
+  assert.equal(safeMemberGet([1, 2, 3], "length"), 3);
+  assert.equal(safeIndexGet({ a: 1 }, "__proto__"), null);
+  assert.equal(safeIndexGet({ a: 1 }, "a"), 1);
+  assert.equal(safeIndexGet([10, 20], 1), 20);
+  // The prototype itself is untouched by any of the above.
+  assert.equal({}.polluted, undefined);
+});
+
+// ── serverGuards ───────────────────────────────────────────────────────────
+
+test("validateApiBaseUrl: https only outside loopback; never any host", () => {
+  assert.equal(validateApiBaseUrl("https://api.thesys.dev"), "https://api.thesys.dev");
+  assert.equal(validateApiBaseUrl("https://api.thesys.dev/"), "https://api.thesys.dev");
+  assert.equal(validateApiBaseUrl("http://localhost:3000/"), "http://localhost:3000");
+  assert.throws(() => validateApiBaseUrl("http://api.thesys.dev"), /https/);
+  assert.throws(() => validateApiBaseUrl("http://evil.example"), /https/);
+  assert.throws(() => validateApiBaseUrl("https://user:pass@api.thesys.dev"), /credentials/);
+  assert.throws(() => validateApiBaseUrl("not-a-url"), /absolute/);
+  assert.throws(() => validateApiBaseUrl("ftp://example.com"), /https/);
+});
+
+test("validateGithubRepo: rejects option-injection / path tricks", () => {
+  assert.deepEqual(validateGithubRepo({ owner: "thesysdev", name: "openui", ref: "main" }), {
+    owner: "thesysdev",
+    name: "openui",
+    ref: "main",
+  });
+  assert.throws(() => validateGithubRepo({ owner: "--upload-pack=touch", name: "x" }), /owner/);
+  assert.throws(() => validateGithubRepo({ owner: "a/b", name: "x" }), /owner/);
+  assert.throws(() => validateGithubRepo({ owner: "a", name: "x", ref: "--help" }), /ref/);
+  assert.throws(() => validateGithubRepo({ owner: "a", name: "x", ref: "../escape" }), /ref/);
+});
+
+test("resolveWithin: .. escapes are refused", () => {
+  assert.ok(resolveWithin("/tmp/base", "templates/a").endsWith("templates/a"));
+  assert.throws(() => resolveWithin("/tmp/base", "../../etc/passwd"), /escapes/);
+  assert.throws(() => resolveWithin("/tmp/base", "/etc/passwd"), /escapes/);
+});
+
+test("parseSseData: malformed lines never throw, never yield non-objects", () => {
+  assert.deepEqual(parseSseData('{"a":1}'), { a: 1 });
+  assert.equal(parseSseData("[DONE]"), null);
+  assert.equal(parseSseData("not json at all"), null);
+  assert.equal(parseSseData("[1,2]"), null);
+  assert.equal(parseSseData(""), null);
+});
+
+test("validateChatBody: shape + size limits", () => {
+  assert.deepEqual(
+    validateChatBody({ messages: [{ type: "text", content: "hi" }] }),
+    { messages: [{ type: "text", content: "hi" }] },
+  );
+  assert.throws(() => validateChatBody({ messages: "nope" }), /array/);
+  assert.throws(() => validateChatBody({ messages: [] }), /non-empty/);
+  assert.throws(() => validateChatBody({ messages: [{ type: "t" }] }), /string/);
+  assert.throws(
+    () => validateChatBody({ messages: Array.from({ length: 101 }, () => ({ type: "t", content: "x" })) }),
+    /at most 100/,
+  );
+  assert.throws(
+    () => validateChatBody({ messages: [{ type: "t", content: "x".repeat(200_001) }] }),
+    /too large/,
+  );
+});
+
+test("isAuthorizedBearer: exact match only, length-checked", () => {
+  assert.equal(isAuthorizedBearer("Bearer secret-token", "secret-token"), true);
+  assert.equal(isAuthorizedBearer("Bearer wrong", "secret-token"), false);
+  assert.equal(isAuthorizedBearer("secret-token", "secret-token"), false);
+  assert.equal(isAuthorizedBearer(undefined, "secret-token"), false);
+  assert.equal(isAuthorizedBearer("Bearer x", ""), false);
+});
+
+// ── svgGuard ───────────────────────────────────────────────────────────────
+
+test("mermaid: init directives stripped, SVG scrubbed", () => {
+  const chart = '%%{init: {"securityLevel": "loose"}}%%\nflowchart TD\n A-->B';
+  assert.ok(!stripMermaidDirectives(chart).includes("securityLevel"));
+  assert.ok(stripMermaidDirectives(chart).includes("flowchart TD"));
+  const dirty =
+    '<svg><script>alert(1)</script><a xlink:href="javascript:alert(1)"><text onclick="alert(1)">x</text></a><foreignObject><div>hi</div></foreignObject></svg>';
+  const clean = sanitizeSvg(dirty);
+  assert.ok(!clean.includes("<script"), clean);
+  assert.ok(!clean.includes("onclick"), clean);
+  assert.ok(!clean.includes("javascript:"), clean);
+  assert.ok(!clean.includes("foreignObject"), clean);
+  assert.ok(clean.includes("<svg>"), clean);
+});
+
+// ── Static checks on the patched upstream files ────────────────────────────
+
+test("patched files exist", () => {
+  for (const f of [
+    "packages/server/src/core/http.ts",
+    "packages/lang-core/src/runtime/evaluator.ts",
+    "packages/react-ui/src/components/OpenUIChat/utils/actionMessage.ts",
+    "packages/react-ui/src/components/MarkDownRenderer/MarkDownRenderer.tsx",
+    "packages/react-components/src/components/MarkDownRenderer/MarkDownRenderer.tsx",
+    "packages/react-ui/src/components/ToolCall/toolSources.ts",
+    "packages/react-ui/src/components/Image/Image.tsx",
+    "packages/react-ui/src/components/ImageBlock/ImageBlock.tsx",
+    "packages/react-components/src/components/Image/Image.tsx",
+    "packages/react-components/src/components/ImageBlock/ImageBlock.tsx",
+    "packages/a2ui/src/Renderer.tsx",
+    "packages/assistant-ui/src/renderers.tsx",
+    "packages/libraries/intelligent-ui/src/shared/url.ts",
+    "docs/components/mermaid.tsx",
+    "packages/openui-cli/src/lib/checkout.ts",
+    "templates/openui-self-hosted/src/app/api/chat/route.ts",
+  ]) {
+    assert.ok(existsSync(patched(f)), `missing patched file: ${f}`);
+  }
+});
+
+test("no raw window.open(url) without validation remains in patched OpenUrl handlers", () => {
+  for (const f of [
+    "packages/react-ui/src/components/OpenUIChat/utils/actionMessage.ts",
+    "packages/a2ui/src/Renderer.tsx",
+    "packages/assistant-ui/src/renderers.tsx",
+  ]) {
+    const src = read(f);
+    assert.ok(!/window\.open\(\s*url\s*,/.test(src), `${f}: raw window.open(url) still present`);
+    assert.ok(/safeOpenUrl|validateOpenUrl/.test(src), `${f}: no safe-open helper wired in`);
+    assert.ok(/noopener/.test(src), `${f}: noopener missing`);
+  }
+});
+
+test("patched markdown renderers validate link hrefs", () => {
+  for (const f of [
+    "packages/react-ui/src/components/MarkDownRenderer/MarkDownRenderer.tsx",
+    "packages/react-components/src/components/MarkDownRenderer/MarkDownRenderer.tsx",
+  ]) {
+    const src = read(f);
+    assert.ok(/safeUrl|webUrl/.test(src), `${f}: href still unvalidated`);
+  }
+});
+
+test("patched evaluator blocks prototype-chain fields", () => {
+  const src = read("packages/lang-core/src/runtime/evaluator.ts");
+  assert.ok(/__proto__/.test(src) && /constructor/.test(src), "denylist missing");
+  assert.ok(/BLOCKED|isSafeMemberField|blocked/i.test(src), "no guard referenced");
+});
+
+test("patched http.ts validates baseUrl and never throws on bad SSE JSON", () => {
+  const src = read("packages/server/src/core/http.ts");
+  assert.ok(/validateApiBaseUrl|https:/.test(src), "baseUrl validation missing");
+  assert.ok(/try\s*\{[\s\S]*?JSON\.parse\(data\)/.test(src), "SSE JSON.parse still unguarded");
+});
+
+test("patched chat route requires auth and validates its body", () => {
+  const src = read("templates/openui-self-hosted/src/app/api/chat/route.ts");
+  assert.ok(/401/.test(src), "no 401 path");
+  assert.ok(/Authorization/i.test(src), "no Authorization check");
+  assert.ok(/MAX_|validateChatBody|messages.*length/.test(src), "no body limits");
+});
+
+test("patched checkout.ts contains its paths", () => {
+  const src = read("packages/openui-cli/src/lib/checkout.ts");
+  assert.ok(/resolveWithin|startsWith\(.*resolved|escapes/i.test(src), "no containment check");
+});
+
+test("patched mermaid sets securityLevel explicitly and strips directives", () => {
+  const src = read("docs/components/mermaid.tsx");
+  assert.ok(/securityLevel:\s*["']strict["']/.test(src), "securityLevel not pinned to strict");
+  assert.ok(/stripMermaidDirectives|init:/.test(src), "directives not handled");
+});
+
+test("patched images validate src and quote CSS urls", () => {
+  const image = read("packages/react-ui/src/components/Image/Image.tsx");
+  assert.ok(/mediaUrl|safeUrl|webUrl/.test(image), "Image src still unvalidated");
+  const block = read("packages/react-ui/src/components/ImageBlock/ImageBlock.tsx");
+  assert.ok(!/url\(\$\{src\}\)/.test(block), "raw url(${src}) still present");
+  assert.ok(/toCssUrl|mediaUrl|safeUrl/.test(block), "ImageBlock has no URL guard");
+});
+
+test("patched mediaUrl rejects data:text/html and svg data URIs", () => {
+  const src = read("packages/libraries/intelligent-ui/src/shared/url.ts");
+  assert.ok(/svg\+xml|text\/html/.test(src), "mediaUrl still allows dangerous data: URIs");
+});
+
+test("patched toolSources only yields http(s) links; favicon host is encoded at the sink", () => {
+  const src = read("packages/react-ui/src/components/ToolCall/toolSources.ts");
+  assert.ok(/webUrl|http/.test(src), "no scheme gate on extracted URLs");
+  const card = read("packages/react-ui/src/components/ToolCall/TimelineToolCard.tsx");
+  assert.ok(/encodeURIComponent\(source\.host\)/.test(card), "favicon host still unencoded");
+});

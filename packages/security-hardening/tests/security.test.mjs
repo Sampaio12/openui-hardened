@@ -18,6 +18,7 @@ import {
   webUrl,
   safeUrl,
   mediaUrl,
+  imageDataUri,
   toCssUrl,
   validateOpenUrl,
   openUrl,

@@ -306,6 +306,11 @@ test("mermaid: init directives stripped, SVG scrubbed", () => {
   assert.ok(!/style\s*=/.test(scrubbed), scrubbed);
   assert.ok(!/onload/.test(scrubbed), scrubbed);
 
+  const safeCss = '<svg><style>.node{fill:#fff}</style><rect style="fill:#fff"/></svg>';
+  const preserved = sanitizeSvg(safeCss);
+  assert.ok(preserved.includes("<style>"), preserved);
+  assert.ok(preserved.includes('style="fill:#fff"'), preserved);
+
   const unterminated = '<svg><script>alert(1)';
   assert.equal(sanitizeSvg(unterminated), '<svg>');
 });

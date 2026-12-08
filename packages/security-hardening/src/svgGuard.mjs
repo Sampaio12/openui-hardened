@@ -16,11 +16,11 @@ export function sanitizeSvg(svg) {
 
   // Remove active/embedded content, including unterminated elements through EOF.
   out = out.replace(
-    /<(script|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
+    /<(script|foreignObject|iframe|object|embed|form|base|link|meta|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
     "",
   );
   out = out.replace(
-    /<(script|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*\/?>/gi,
+    /<(script|foreignObject|iframe|object|embed|form|base|link|meta|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*\/?>/gi,
     "",
   );
 

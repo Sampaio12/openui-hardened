@@ -109,16 +109,21 @@ function posixRepoPath(repoPath: string, allowRoot = false): string {
     throw new CreateError("source_checkout", "Repository file path cannot be empty.", "filesystem", "SOURCE_INVALID");
   }
   for (const segment of normalized.split("/")) {
-    let decoded: string;
+    let decoded = segment;
     try {
-      decoded = decodeURIComponent(segment);
+      // Decode repeatedly to catch double-encoded dot segments/separators.
+      for (let depth = 0; depth < 3; depth++) {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      }
     } catch {
       throw new CreateError("source_checkout", "Repository path contains invalid encoding.", "filesystem", "SOURCE_INVALID");
     }
     if (!segment || segment === "." || segment === ".." ||
         decoded === "." || decoded === ".." || decoded.includes("/") ||
         decoded.includes("\\") || decoded.includes("\0") ||
-        /^[A-Za-z]:$/.test(decoded)) {
+        /^[A-Za-z]:/.test(decoded)) {
       throw new CreateError("source_checkout", "Repository path contains an unsafe segment.", "filesystem", "SOURCE_INVALID");
     }
   }

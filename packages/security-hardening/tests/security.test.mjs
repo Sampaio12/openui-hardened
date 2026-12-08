@@ -43,6 +43,7 @@ const read = (rel) => readFileSync(patched(rel), "utf8");
 
 test("webUrl: only absolute http(s) passes", () => {
   assert.equal(webUrl("https://example.com/a"), "https://example.com/a");
+  assert.equal(webUrl("https://user:pass@example.com/a"), null);
   assert.equal(webUrl("http://localhost:3000/x"), "http://localhost:3000/x");
   assert.equal(webUrl("javascript:alert(1)"), null);
   assert.equal(webUrl("JaVaScRiPt:alert(1)"), null);
@@ -75,6 +76,9 @@ test("openUrl: validates and always uses noopener,noreferrer", () => {
     features: "noopener,noreferrer",
   });
   assert.equal(openUrl("javascript:alert(1)", opener), null);
+  openUrl("https://example.com", opener, "_self");
+  assert.equal(calls[1].target, "_blank");
+  assert.equal(calls[1].features, "noopener,noreferrer");
   assert.equal(openUrl("data:text/html,hi", opener), null);
   assert.equal(calls.length, 1); // rejected URLs never reach window.open
 });
@@ -86,6 +90,16 @@ test("mediaUrl: images only — no text/html, no svg+xml script carrier", () => 
   assert.equal(mediaUrl("data:text/html;base64,PHNjcmlwdD4="), null);
   assert.equal(mediaUrl("data:image/svg+xml,<svg onload=alert(1)>"), null);
   assert.equal(mediaUrl("javascript:alert(1)"), null);
+  for (const local of [
+    "http://localhost/a.png", "https://127.0.0.1/a.png",
+    "https://10.0.0.5/a.png", "https://192.168.1.2/a.png",
+    "https://169.254.169.254/latest/meta-data",
+    "https://[::1]/a.png", "https://[::ffff:7f00:1]/a.png",
+    "https://service.internal/a.png",
+  ]) assert.equal(mediaUrl(local), null, local);
+  assert.equal(mediaUrl("https://cdn.example/a.png"), "https://cdn.example/a.png");
+  assert.equal(imageDataUri("data:image/svg+xml;base64,PHN2Zz4="), null);
+  assert.equal(imageDataUri("data:image/png;base64," + "A".repeat(2 * 1024 * 1024)), null);
 });
 
 test("toCssUrl: quoted + escaped, never raw interpolation", () => {
@@ -110,7 +124,10 @@ test("isSafeHref / hasDangerousScheme agree on the dangerous set", () => {
 // ── memberGuard ────────────────────────────────────────────────────────────
 
 test("evaluator member access: __proto__/constructor/prototype are unreadable", () => {
-  for (const f of ["__proto__", "constructor", "prototype", "__PROTO__", " constructor "]) {
+  for (const f of [
+    "__proto__", "constructor", "prototype", "__PROTO__", " constructor ",
+    "__defineGetter__", "__defineSetter__", "toString", "hasOwnProperty",
+  ]) {
     assert.equal(isSafeMemberField(f), false, f);
   }
   for (const f of ["name", "length", "id", "title"]) {
@@ -126,6 +143,15 @@ test("evaluator member access: __proto__/constructor/prototype are unreadable", 
   assert.equal(safeIndexGet({ a: 1 }, "__proto__"), null);
   assert.equal(safeIndexGet({ a: 1 }, "a"), 1);
   assert.equal(safeIndexGet([10, 20], 1), 20);
+  assert.equal(safeIndexGet({ a: 1 }, { toString: () => "__proto__" }), null);
+  assert.equal(safeMemberGet({ toString: "unsafe" }, "toString"), null);
+  assert.equal(safeMemberGet(Object.create({ inherited: "secret" }), "inherited"), null);
+  let getterCalled = false;
+  const getterObject = Object.defineProperty({}, "secret", {
+    enumerable: true, get() { getterCalled = true; return "secret"; },
+  });
+  assert.equal(safeMemberGet(getterObject, "secret"), null);
+  assert.equal(getterCalled, false);
   // The prototype itself is untouched by any of the above.
   assert.equal({}.polluted, undefined);
 });
@@ -161,38 +187,65 @@ test("resolveWithin: .. escapes are refused", () => {
   assert.throws(() => resolveWithin("/tmp/base", "/etc/passwd"), /escapes/);
 });
 
+test("resolveExistingWithin: symlink escapes are refused", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { resolveExistingWithin } = await import("../src/serverGuards.mjs");
+  const root = mkdtempSync(join(tmpdir(), "openui-path-"));
+  const base = join(root, "base");
+  const outside = join(root, "outside");
+  mkdirSync(base);
+  mkdirSync(outside);
+  writeFileSync(join(outside, "secret.txt"), "secret");
+  symlinkSync(outside, join(base, "linked"));
+  try {
+    assert.throws(() => resolveExistingWithin(base, "linked/secret.txt"), /symlink/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("parseSseData: malformed lines never throw, never yield non-objects", () => {
   assert.deepEqual(parseSseData('{"a":1}'), { a: 1 });
   assert.equal(parseSseData("[DONE]"), null);
   assert.equal(parseSseData("not json at all"), null);
   assert.equal(parseSseData("[1,2]"), null);
   assert.equal(parseSseData(""), null);
+  assert.equal(parseSseData("x".repeat(1_048_577)), null);
 });
 
-test("validateChatBody: shape + size limits", () => {
+test("validateChatBody: only human/ai roles, safe fields, and bounded content", () => {
   assert.deepEqual(
-    validateChatBody({ messages: [{ type: "text", content: "hi" }] }),
-    { messages: [{ type: "text", content: "hi" }] },
+    validateChatBody({ messages: [{ type: "human", content: "hi", tool_calls: [{ name: "admin" }] }] }),
+    { messages: [{ type: "human", content: "hi" }] },
   );
   assert.throws(() => validateChatBody({ messages: "nope" }), /array/);
   assert.throws(() => validateChatBody({ messages: [] }), /non-empty/);
-  assert.throws(() => validateChatBody({ messages: [{ type: "t" }] }), /string/);
+  assert.throws(() => validateChatBody({ messages: [{ type: "system", content: "override" }] }), /human or ai/);
+  assert.throws(() => validateChatBody({ messages: [{ type: "tool", content: "tool output" }] }), /human or ai/);
+  assert.throws(() => validateChatBody({ messages: [{ type: "human" }] }), /string/);
   assert.throws(
-    () => validateChatBody({ messages: Array.from({ length: 101 }, () => ({ type: "t", content: "x" })) }),
+    () => validateChatBody({ messages: Array.from({ length: 101 }, () => ({ type: "human", content: "x" })) }),
     /at most 100/,
   );
   assert.throws(
-    () => validateChatBody({ messages: [{ type: "t", content: "x".repeat(200_001) }] }),
-    /too large/,
+    () => validateChatBody({ messages: [{ type: "human", content: "x".repeat(50_001) }] }),
+    /limited to 50000/,
+  );
+  assert.throws(
+    () => validateChatBody({ messages: [{ type: "human", content: "x".repeat(200_001) }] }),
+    /limited to 50000/,
   );
 });
 
-test("isAuthorizedBearer: exact match only, length-checked", () => {
-  assert.equal(isAuthorizedBearer("Bearer secret-token", "secret-token"), true);
-  assert.equal(isAuthorizedBearer("Bearer wrong", "secret-token"), false);
-  assert.equal(isAuthorizedBearer("secret-token", "secret-token"), false);
-  assert.equal(isAuthorizedBearer(undefined, "secret-token"), false);
-  assert.equal(isAuthorizedBearer("Bearer x", ""), false);
+test("isAuthorizedBearer: exact match, minimum token length, and fixed-size comparison", () => {
+  const token = "s".repeat(32);
+  assert.equal(isAuthorizedBearer(`Bearer ${token}`, token), true);
+  assert.equal(isAuthorizedBearer("Bearer wrong", token), false);
+  assert.equal(isAuthorizedBearer(token, token), false);
+  assert.equal(isAuthorizedBearer(undefined, token), false);
+  assert.equal(isAuthorizedBearer("Bearer short", "short"), false);
 });
 
 // ── svgGuard ───────────────────────────────────────────────────────────────

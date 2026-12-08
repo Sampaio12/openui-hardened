@@ -36,9 +36,9 @@ that still navigates somewhere.
 `patched/packages/a2ui/src/Renderer.tsx`,
 `patched/packages/assistant-ui/src/renderers.tsx`
 
-- `react-ui`: `runChatAction` now routes through the existing `safeOpenUrl`
-  (http(s)-only + `noopener,noreferrer`). This was the worst site: no
-  validation **and** no `noopener` (reverse tabnabbing).
+- `react-ui`: `runChatAction` now routes through `safeOpenUrl`
+  (absolute http(s)-only, no userinfo, always `_blank` + `noopener,noreferrer`).
+  This was the worst site: no validation **and** no `noopener` (reverse tabnabbing).
 - `a2ui` / `assistant-ui`: same policy via a local `validateOpenUrl`
   (those packages don't import `react-ui`'s `_shared` utils; if the
   packages are ever consolidated, delete the copies and import the shared
@@ -69,11 +69,12 @@ that still navigates somewhere.
 
 **File:** `patched/packages/server/src/core/http.ts`
 
-- New exported `validateApiBaseUrl`: absolute http(s) URL; plain `http`
-  only for loopback hosts; no embedded credentials. `createCloudApi`
-  throws `invalid_input` otherwise — previously any string was accepted.
-- `stream()`: a malformed SSE `data:` line is skipped instead of throwing
-  out of the generator and killing the stream.
+- Exported `validateApiBaseUrl`: absolute http(s) URL; plain `http` only
+  for exact loopback hosts; rejects userinfo (including empty userinfo),
+  query strings and fragments. `createCloudApi` throws `invalid_input`
+  otherwise — previously any string was accepted.
+- `stream()`: malformed SSE `data:` lines are skipped, and the buffered
+  SSE data is capped at 1 MiB so a server cannot force unbounded line growth.
 
 ## M5 — Evaluator exposes the prototype chain (Medium)
 
@@ -109,7 +110,8 @@ documents the rest:
 `ImageBlock.tsx`; same pair under `patched/packages/react-components/...`
 
 - New `mediaUrl` in both copies of `_shared/utils/safeUrl.ts` (raster
-  `data:` images only). `Image` renders an error state for unsafe `src`;
+  `data:` images only; rejects known local/private literal hosts and credentials).
+  `Image` renders an error state for unsafe `src`;
   `ImageBlock` renders nothing, and its CSS background now uses the
   quoted/escaped `toCssUrl` instead of `` url(${src}) ``.
 - `toCssUrl` now validates as media (so a legit `data:image/*` background
@@ -131,10 +133,10 @@ documents the rest:
 **File:** `patched/docs/components/mermaid.tsx`
 
 - `securityLevel: "strict"` pinned explicitly; `%%{init: …}%%` directives
-  stripped before render (the first attempt used `[^}]*`, which can never
-  match JSON bodies — fixed to a non-greedy `[\s\S]*?`, caught by the
-  regression tests); rendered SVG scrubbed (script/style/foreignObject,
-  event handlers, dangerous hrefs) before `dangerouslySetInnerHTML`.
+  stripped before render; rendered SVG scrubbed before
+  `dangerouslySetInnerHTML`: active/embedded elements and animation,
+  event handlers, and all style/src/href attributes (quoted or unquoted)
+  are removed. Mermaid strict mode and DOMPurify remain the primary sanitizer.
 
 ## L4 — CLI path traversal + repo validation (Low)
 

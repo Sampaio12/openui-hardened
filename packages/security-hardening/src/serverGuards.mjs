@@ -98,14 +98,22 @@ export function validateChatBody(body) {
   if (messages.length > MAX_CHAT_MESSAGES) {
     throw new Error(`at most ${MAX_CHAT_MESSAGES} messages per request`);
   }
+  if (messages[0]?.type !== "human" || messages[messages.length - 1]?.type !== "human") {
+    throw new Error("conversation must start and end with a human message");
+  }
   let total = 0;
   const sanitized = [];
-  for (const message of messages) {
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index];
     if (message === null || typeof message !== "object" || Array.isArray(message)) {
       throw new Error("each message must be an object");
     }
     if (typeof message.type !== "string" || !ALLOWED_CHAT_MESSAGE_TYPES.has(message.type)) {
       throw new Error("message type must be human or ai");
+    }
+    const expectedType = index % 2 === 0 ? "human" : "ai";
+    if (message.type !== expectedType) {
+      throw new Error("conversation messages must alternate human and ai");
     }
     if (typeof message.content !== "string") {
       throw new Error("each message needs string content");

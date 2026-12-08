@@ -81,7 +81,7 @@ function safeMemberGet(obj: unknown, field: unknown): unknown {
 function safeIndexGet(obj: unknown, index: unknown): unknown {
   const key = normalizeMemberField(index);
   if (key === null || !isSafeMemberField(key) || obj === null || obj === undefined) return null;
-  if (Array.isArray(obj) && !/^(0|[1-9]\\d*)$/.test(key)) return null;
+  if (Array.isArray(obj) && !/^(0|[1-9]\d*)$/.test(key)) return null;
   return ownDataValue(obj, key);
 }
 

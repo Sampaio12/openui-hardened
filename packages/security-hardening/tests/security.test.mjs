@@ -393,10 +393,13 @@ test("patched checkout.ts contains its paths", () => {
   assert.ok(/resolveWithin|startsWith\(.*resolved|escapes/i.test(src), "no containment check");
 });
 
-test("patched mermaid sets securityLevel explicitly and strips directives", () => {
+test("patched mermaid sets strict mode and strips SVG URL/CSS sinks", () => {
   const src = read("docs/components/mermaid.tsx");
   assert.ok(/securityLevel:\s*["']strict["']/.test(src), "securityLevel not pinned to strict");
   assert.ok(/stripMermaidDirectives|init:/.test(src), "directives not handled");
+  assert.ok(/animateMotion/.test(src), "SVG animation elements are not stripped");
+  assert.ok(/style\|src\|href\|xlink:href/.test(src), "SVG CSS/URL attributes are not stripped");
+  assert.ok(/foreignObject/.test(src), "foreignObject is not stripped");
 });
 
 test("patched images validate src and quote CSS urls", () => {

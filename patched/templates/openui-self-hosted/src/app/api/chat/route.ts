@@ -1,6 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 import { graph } from "@/agent";
 
+/**
+ * Security boundary: shared bearer token, streaming byte cap, and strict
+ * message-shape/role validation. The edge/WAF must still enforce distributed
+ * per-IP rate limits. Client-supplied AI history is not cryptographically
+ * authenticated; never treat it as authorization evidence or trusted tool
+ * output. Sensitive tool workflows need server-persisted/signed history.
+ */
+
 export const runtime = "nodejs";
 
 const MAX_BODY_BYTES = 1_048_576;

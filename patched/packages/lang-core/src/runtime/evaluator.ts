@@ -39,12 +39,9 @@ const BLOCKED_MEMBER_FIELDS = new Set([
 ]);
 
 function normalizeMemberField(field: unknown): string | null {
-  if (field === null || field === undefined) return null;
-  try {
-    return String(field);
-  } catch {
-    return null;
-  }
+  if (typeof field === "string") return field;
+  if (typeof field === "number" && Number.isFinite(field)) return String(field);
+  return null;
 }
 
 function isSafeMemberField(field: unknown): boolean {

@@ -46,6 +46,7 @@ const read = (rel) => readFileSync(patched(rel), "utf8");
 test("webUrl: only absolute http(s) passes", () => {
   assert.equal(webUrl("https://example.com/a"), "https://example.com/a");
   assert.equal(webUrl("https://user:pass@example.com/a"), null);
+  assert.equal(webUrl("https://@example.com/a"), null);
   assert.equal(webUrl("http://localhost:3000/x"), "http://localhost:3000/x");
   assert.equal(webUrl("javascript:alert(1)"), null);
   assert.equal(webUrl("JaVaScRiPt:alert(1)"), null);
@@ -367,6 +368,9 @@ test("patched http.ts validates baseUrl and never throws on bad SSE JSON", () =>
   const src = read("packages/server/src/core/http.ts");
   assert.ok(/validateApiBaseUrl|https:/.test(src), "baseUrl validation missing");
   assert.ok(/try\s*\{[\s\S]*?JSON\.parse\(data\)/.test(src), "SSE JSON.parse still unguarded");
+  assert.ok(/MAX_SSE_BUFFER_CHARS/.test(src), "SSE buffer has no upper bound");
+  assert.ok(/authority\.includes\("@"/.test(src), "baseUrl empty-userinfo bypass remains");
+  assert.ok(/url\.search \|\| url\.hash/.test(src), "baseUrl query/fragment is not rejected");
 });
 
 test("patched chat route requires auth and validates its body", () => {

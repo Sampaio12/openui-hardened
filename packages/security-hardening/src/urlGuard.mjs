@@ -80,11 +80,16 @@ function isPrivateMediaHost(rawHost) {
   if (
     host === "localhost" || host.endsWith(".localhost") ||
     host.endsWith(".local") || host.endsWith(".internal") ||
-    host === "metadata" || host === "metadata.google.internal"
+    host === "localhost.localdomain" || host === "ip6-localhost" ||
+    host === "ip6-loopback" || host === "metadata" ||
+    host === "metadata.google.internal"
   ) return true;
   if (isPrivateIpv4(host)) return true;
   if (host === "::" || host === "::1" || host.startsWith("fc") ||
-      host.startsWith("fd") || /^fe[89ab]/.test(host) || host.startsWith("ff")) return true;
+      host.startsWith("fd") || /^fe[89abcdef]/.test(host) ||
+      host.startsWith("ff") || host.startsWith("2001:db8:") ||
+      host.startsWith("2002:") || host.startsWith("2001:0:") ||
+      host.startsWith("64:ff9b:")) return true;
 
   const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
   if (mapped) {

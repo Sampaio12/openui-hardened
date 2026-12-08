@@ -171,7 +171,7 @@ test("validateApiBaseUrl: https only outside loopback; never any host", () => {
   assert.throws(() => validateApiBaseUrl("https://@api.thesys.dev"), /credentials/);
   assert.throws(() => validateApiBaseUrl("https://api.thesys.dev/?token=secret"), /query or fragment/);
   assert.throws(() => validateApiBaseUrl("https://api.thesys.dev/#fragment"), /query or fragment/);
-  assert.throws(() => validateApiBaseUrl("https://api.thesys.dev\\n@evil.example"), /control characters/);
+  assert.throws(() => validateApiBaseUrl("https://api.thesys.dev\n@evil.example"), /control characters/);
   assert.throws(() => validateApiBaseUrl("not-a-url"), /absolute/);
   assert.throws(() => validateApiBaseUrl("ftp://example.com"), /https/);
 });

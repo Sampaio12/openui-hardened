@@ -92,14 +92,7 @@ function isPrivateMediaHost(rawHost) {
       host.startsWith("2002:") || host.startsWith("2001:0:") ||
       host.startsWith("64:ff9b:")) return true;
 
-  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
-  if (mapped) {
-    const high = parseInt(mapped[1], 16);
-    const low = parseInt(mapped[2], 16);
-    const ipv4 = `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-    return isPrivateIpv4(ipv4);
-  }
-  return host.startsWith("2001:db8:");
+  return false;
 }
 
 /** Media sources trigger automatic browser requests; block local/private destinations. */

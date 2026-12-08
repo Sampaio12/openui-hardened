@@ -31,7 +31,7 @@ export function webUrl(value) {
     const parsed = new URL(deobfuscateScheme(value).trim());
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
     if (parsed.username || parsed.password) return null;
-    return parsed.href;
+    return deobfuscateScheme(value).trim();
   } catch {
     return null;
   }

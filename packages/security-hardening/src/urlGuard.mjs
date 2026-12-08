@@ -28,10 +28,12 @@ export function protocolOf(value) {
 export function webUrl(value) {
   if (typeof value !== "string") return null;
   try {
-    const parsed = new URL(deobfuscateScheme(value).trim());
+    const cleaned = deobfuscateScheme(value).trim();
+    const parsed = new URL(cleaned);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    if (parsed.username || parsed.password) return null;
-    return deobfuscateScheme(value).trim();
+    const authority = cleaned.match(/^https?:\\/\\/([^/?#]*)/i)?.[1] ?? "";
+    if (parsed.username || parsed.password || authority.includes("@")) return null;
+    return cleaned;
   } catch {
     return null;
   }

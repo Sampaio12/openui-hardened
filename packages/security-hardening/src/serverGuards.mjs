@@ -21,7 +21,7 @@ export function validateApiBaseUrl(baseUrl, { allowInsecureLoopback = true } = {
   if (url.protocol === "http:" && !(allowInsecureLoopback && isLoopback)) {
     throw new Error("baseUrl must use https: outside loopback hosts");
   }
-  const authority = url.href.split("//")[1]?.split(/[/?#]/, 1)[0] ?? "";
+  const authority = String(baseUrl).match(/^https?:\/\/([^/?#]*)/i)?.[1] ?? "";
   if (url.username || url.password || authority.includes("@")) {
     throw new Error("baseUrl must not embed credentials");
   }
@@ -155,7 +155,7 @@ export function isSafeRawGithubUrl(value) {
     return url.protocol === "https:" &&
       url.hostname === "raw.githubusercontent.com" &&
       !url.username && !url.password &&
-      !(url.href.split("//")[1]?.split(/[/?#]/, 1)[0] ?? "").includes("@") &&
+      !(String(value).match(/^https:\/\/([^/?#]*)/i)?.[1] ?? "").includes("@") &&
       (!url.port || url.port === "443");
   } catch {
     return false;

@@ -7,9 +7,13 @@ import fs from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 
 export function validateApiBaseUrl(baseUrl, { allowInsecureLoopback = true } = {}) {
+  const rawBaseUrl = String(baseUrl).trim();
+  if (/[\\u0000-\\u001f\\u007f]/.test(rawBaseUrl)) {
+    throw new Error("baseUrl contains control characters");
+  }
   let url;
   try {
-    url = new URL(String(baseUrl));
+    url = new URL(rawBaseUrl);
   } catch {
     throw new Error("baseUrl must be an absolute http(s) URL");
   }
@@ -21,7 +25,7 @@ export function validateApiBaseUrl(baseUrl, { allowInsecureLoopback = true } = {
   if (url.protocol === "http:" && !(allowInsecureLoopback && isLoopback)) {
     throw new Error("baseUrl must use https: outside loopback hosts");
   }
-  const authority = String(baseUrl).match(/^https?:\/\/([^/?#]*)/i)?.[1] ?? "";
+  const authority = rawBaseUrl.match(/^https?:\/\/([^/?#]*)/i)?.[1] ?? "";
   if (url.username || url.password || authority.includes("@")) {
     throw new Error("baseUrl must not embed credentials");
   }
@@ -150,12 +154,14 @@ export function isAuthorizedBearer(authorizationHeader, expectedToken) {
 }
 
 export function isSafeRawGithubUrl(value) {
+  if (typeof value !== "string" || /[\\u0000-\\u001f\\u007f]/.test(value)) return false;
+  const raw = value.trim();
   try {
-    const url = new URL(value);
+    const url = new URL(raw);
     return url.protocol === "https:" &&
       url.hostname === "raw.githubusercontent.com" &&
       !url.username && !url.password &&
-      !(String(value).match(/^https:\/\/([^/?#]*)/i)?.[1] ?? "").includes("@") &&
+      !(raw.match(/^https:\/\/([^/?#]*)/i)?.[1] ?? "").includes("@") &&
       (!url.port || url.port === "443");
   } catch {
     return false;

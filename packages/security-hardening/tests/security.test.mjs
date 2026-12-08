@@ -166,6 +166,7 @@ test("validateApiBaseUrl: https only outside loopback; never any host", () => {
   assert.throws(() => validateApiBaseUrl("http://api.thesys.dev"), /https/);
   assert.throws(() => validateApiBaseUrl("http://evil.example"), /https/);
   assert.throws(() => validateApiBaseUrl("https://user:pass@api.thesys.dev"), /credentials/);
+  assert.throws(() => validateApiBaseUrl("https://@api.thesys.dev"), /credentials/);
   assert.throws(() => validateApiBaseUrl("https://api.thesys.dev/?token=secret"), /query or fragment/);
   assert.throws(() => validateApiBaseUrl("https://api.thesys.dev/#fragment"), /query or fragment/);
   assert.throws(() => validateApiBaseUrl("not-a-url"), /absolute/);
@@ -185,6 +186,7 @@ test("validateGithubRepo: rejects option-injection / path tricks", () => {
   assert.equal(isSafeRawGithubUrl("https://raw.githubusercontent.com/owner/repo/main/file.py"), true);
   assert.equal(isSafeRawGithubUrl("https://raw.githubusercontent.com.evil.example/owner/repo/file.py"), false);
   assert.equal(isSafeRawGithubUrl("https://user@raw.githubusercontent.com/owner/repo/file.py"), false);
+  assert.equal(isSafeRawGithubUrl("https://@raw.githubusercontent.com/owner/repo/file.py"), false);
 });
 
 test("resolveWithin: .. escapes are refused", () => {

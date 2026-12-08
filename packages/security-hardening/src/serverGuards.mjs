@@ -8,7 +8,7 @@ import { timingSafeEqual } from "node:crypto";
 
 export function validateApiBaseUrl(baseUrl, { allowInsecureLoopback = true } = {}) {
   const rawBaseUrl = String(baseUrl).trim();
-  if (/[\\u0000-\\u001f\\u007f]/.test(rawBaseUrl)) {
+  if (/[\u0000-\u001f\u007f]/.test(rawBaseUrl)) {
     throw new Error("baseUrl contains control characters");
   }
   let url;
@@ -154,7 +154,7 @@ export function isAuthorizedBearer(authorizationHeader, expectedToken) {
 }
 
 export function isSafeRawGithubUrl(value) {
-  if (typeof value !== "string" || /[\\u0000-\\u001f\\u007f]/.test(value)) return false;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) return false;
   const raw = value.trim();
   try {
     const url = new URL(raw);

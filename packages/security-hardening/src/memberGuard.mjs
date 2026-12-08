@@ -13,11 +13,9 @@ const BLOCKED_FIELDS = new Set([
 
 /** Normalise a field name for the denylist. */
 export function normalizeField(field) {
-  try {
-    return String(field).trim().toLowerCase();
-  } catch {
-    return "";
-  }
+  if (typeof field === "string") return field.trim().toLowerCase();
+  if (typeof field === "number" && Number.isFinite(field)) return String(field).toLowerCase();
+  return "";
 }
 
 /** True when a Member/Index field may be read through the evaluator. */
@@ -48,12 +46,8 @@ function ownDataValue(object, key) {
  */
 export function safeMemberGet(obj, field) {
   if (obj === null || obj === undefined || field === null || field === undefined) return null;
-  let key;
-  try {
-    key = String(field);
-  } catch {
-    return null;
-  }
+  if (typeof field !== "string" && !(typeof field === "number" && Number.isFinite(field))) return null;
+  const key = String(field);
   if (!isSafeMemberField(key)) return null;
   if (Array.isArray(obj)) {
     if (key === "length") return obj.length;
@@ -65,12 +59,8 @@ export function safeMemberGet(obj, field) {
 /** Index access with the same denylist and own-data-property restriction. */
 export function safeIndexGet(obj, index) {
   if (obj === null || obj === undefined || index === null || index === undefined) return null;
-  let key;
-  try {
-    key = String(index);
-  } catch {
-    return null;
-  }
+  if (typeof index !== "string" && !(typeof index === "number" && Number.isFinite(index))) return null;
+  const key = String(index);
   if (!isSafeMemberField(key)) return null;
   if (Array.isArray(obj)) {
     if (!/^(0|[1-9]\d*)$/.test(key)) return null;

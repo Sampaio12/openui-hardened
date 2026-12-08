@@ -122,7 +122,7 @@ function posixRepoPath(repoPath: string, allowRoot = false): string {
     }
     if (!segment || segment === "." || segment === ".." ||
         decoded === "." || decoded === ".." || decoded.includes("/") ||
-        decoded.includes("\\") || decoded.includes("\0") ||
+        decoded.includes("\\") || decoded.includes("\0") || decoded.includes("%") ||
         /^[A-Za-z]:/.test(decoded)) {
       throw new CreateError("source_checkout", "Repository path contains an unsafe segment.", "filesystem", "SOURCE_INVALID");
     }

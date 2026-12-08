@@ -25,11 +25,11 @@ function stripMermaidDirectives(chart: string): string {
 function sanitizeSvg(svg: string): string {
   let out = svg;
   out = out.replace(
-    /<(script|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
+    /<(script|foreignObject|iframe|object|embed|form|base|link|meta|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
     "",
   );
   out = out.replace(
-    /<(script|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*\/?>/gi,
+    /<(script|foreignObject|iframe|object|embed|form|base|link|meta|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*\/?>/gi,
     "",
   );
   const unsafeCss = /(?:url\s*\(|@import|expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|data\s*:|\\)/i;

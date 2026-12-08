@@ -403,7 +403,7 @@ test("patched mermaid sets strict mode and strips SVG URL/CSS sinks", () => {
   assert.ok(/securityLevel:\s*["']strict["']/.test(src), "securityLevel not pinned to strict");
   assert.ok(/stripMermaidDirectives|init:/.test(src), "directives not handled");
   assert.ok(/animateMotion/.test(src), "SVG animation elements are not stripped");
-  assert.ok(/style\\s*=/.test(src) && /src\|href\|xlink:href/.test(src), "SVG CSS/URL sinks are not sanitized");
+  assert.ok(/style\s*=/.test(src) && /src\|href\|xlink:href/.test(src), "SVG CSS/URL sinks are not sanitized");
   assert.ok(/foreignObject/.test(src), "foreignObject is not stripped");
 });
 

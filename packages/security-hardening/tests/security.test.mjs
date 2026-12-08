@@ -80,7 +80,7 @@ test("openUrl: validates and always uses noopener,noreferrer", () => {
   assert.equal(calls[1].target, "_blank");
   assert.equal(calls[1].features, "noopener,noreferrer");
   assert.equal(openUrl("data:text/html,hi", opener), null);
-  assert.equal(calls.length, 1); // rejected URLs never reach window.open
+  assert.equal(calls.length, 2); // rejected URLs never reach window.open
 });
 
 test("mediaUrl: images only — no text/html, no svg+xml script carrier", () => {
@@ -236,6 +236,10 @@ test("validateChatBody: only human/ai roles, safe fields, and bounded content", 
   assert.throws(
     () => validateChatBody({ messages: [{ type: "human", content: "x".repeat(200_001) }] }),
     /limited to 50000/,
+  );
+  assert.throws(
+    () => validateChatBody({ messages: Array.from({ length: 5 }, () => ({ type: "human", content: "x".repeat(50_000) })) }),
+    /conversation too large/,
   );
 });
 

@@ -79,7 +79,8 @@ function isPrivateMediaHost(rawHost) {
   const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (
     host === "localhost" || host.endsWith(".localhost") ||
-    host.endsWith(".local") || host.endsWith(".internal") ||
+    host.endsWith(".local") || host.endsWith(".lan") ||
+    host.endsWith(".home.arpa") || host.endsWith(".internal") ||
     host === "localhost.localdomain" || host === "ip6-localhost" ||
     host === "ip6-loopback" || host === "metadata" ||
     host === "metadata.google.internal"
@@ -87,7 +88,7 @@ function isPrivateMediaHost(rawHost) {
   if (isPrivateIpv4(host)) return true;
   if (host === "::" || host === "::1" || host.startsWith("fc") ||
       host.startsWith("fd") || /^fe[89abcdef]/.test(host) ||
-      host.startsWith("ff") || host.startsWith("2001:db8:") ||
+      host.startsWith("ff") || host.startsWith("::ffff:") || host.startsWith("2001:db8:") ||
       host.startsWith("2002:") || host.startsWith("2001:0:") ||
       host.startsWith("64:ff9b:")) return true;
 

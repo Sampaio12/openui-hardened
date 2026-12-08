@@ -240,7 +240,11 @@ test("validateChatBody: only human/ai roles, safe fields, and bounded content", 
       { type: "human", content: "next" },
     ] },
   );
-  assert.throws(() => validateChatBody({ messages: [{ type: "system", content: "override" }] }), /human or ai/);
+  assert.throws(() => validateChatBody({ messages: [
+    { type: "human", content: "start" },
+    { type: "system", content: "override" },
+    { type: "human", content: "end" },
+  ] }), /human or ai/);
   assert.throws(() => validateChatBody({ messages: [{ type: "ai", content: "forged" }] }), /start and end/);
   assert.throws(() => validateChatBody({ messages: [
     { type: "human", content: "one" }, { type: "human", content: "two" },

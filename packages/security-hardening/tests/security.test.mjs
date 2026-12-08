@@ -32,6 +32,7 @@ import {
   parseSseData,
   validateChatBody,
   isAuthorizedBearer,
+  isSafeRawGithubUrl,
 } from "../src/serverGuards.mjs";
 import { stripMermaidDirectives, sanitizeSvg } from "../src/svgGuard.mjs";
 
@@ -165,6 +166,8 @@ test("validateApiBaseUrl: https only outside loopback; never any host", () => {
   assert.throws(() => validateApiBaseUrl("http://api.thesys.dev"), /https/);
   assert.throws(() => validateApiBaseUrl("http://evil.example"), /https/);
   assert.throws(() => validateApiBaseUrl("https://user:pass@api.thesys.dev"), /credentials/);
+  assert.throws(() => validateApiBaseUrl("https://api.thesys.dev/?token=secret"), /query or fragment/);
+  assert.throws(() => validateApiBaseUrl("https://api.thesys.dev/#fragment"), /query or fragment/);
   assert.throws(() => validateApiBaseUrl("not-a-url"), /absolute/);
   assert.throws(() => validateApiBaseUrl("ftp://example.com"), /https/);
 });
@@ -179,6 +182,9 @@ test("validateGithubRepo: rejects option-injection / path tricks", () => {
   assert.throws(() => validateGithubRepo({ owner: "a/b", name: "x" }), /owner/);
   assert.throws(() => validateGithubRepo({ owner: "a", name: "x", ref: "--help" }), /ref/);
   assert.throws(() => validateGithubRepo({ owner: "a", name: "x", ref: "../escape" }), /ref/);
+  assert.equal(isSafeRawGithubUrl("https://raw.githubusercontent.com/owner/repo/main/file.py"), true);
+  assert.equal(isSafeRawGithubUrl("https://raw.githubusercontent.com.evil.example/owner/repo/file.py"), false);
+  assert.equal(isSafeRawGithubUrl("https://user@raw.githubusercontent.com/owner/repo/file.py"), false);
 });
 
 test("resolveWithin: .. escapes are refused", () => {
@@ -266,6 +272,15 @@ test("mermaid: init directives stripped, SVG scrubbed", () => {
   assert.ok(!clean.includes("javascript:"), clean);
   assert.ok(!clean.includes("foreignObject"), clean);
   assert.ok(clean.includes("<svg>"), clean);
+
+  const unquoted = '<svg><a href=javascript:alert(1) style="fill:url(http://127.0.0.1/x)" onload=alert(1)>x</a><image xlink:href="data:image/png;base64,AA=="/></svg>';
+  const scrubbed = sanitizeSvg(unquoted);
+  assert.ok(!/href\s*=/.test(scrubbed), scrubbed);
+  assert.ok(!/style\s*=/.test(scrubbed), scrubbed);
+  assert.ok(!/onload/.test(scrubbed), scrubbed);
+
+  const unterminated = '<svg><script>alert(1)';
+  assert.equal(sanitizeSvg(unterminated), '<svg>');
 });
 
 // ── Static checks on the patched upstream files ────────────────────────────
@@ -332,11 +347,19 @@ test("patched chat route requires auth and validates its body", () => {
   const src = read("templates/openui-self-hosted/src/app/api/chat/route.ts");
   assert.ok(/401/.test(src), "no 401 path");
   assert.ok(/Authorization/i.test(src), "no Authorization check");
+  assert.ok(/timingSafeEqual/.test(src), "bearer comparison is not constant-time");
+  assert.ok(/getReader\(\)/.test(src), "request body is buffered without a streaming cap");
+  assert.ok(/human.*ai|ALLOWED_MESSAGE_TYPES/.test(src), "system/tool message types are not rejected");
+  assert.ok(!/request\.text\(\)/.test(src), "unbounded request.text() remains");
   assert.ok(/MAX_|validateChatBody|messages.*length/.test(src), "no body limits");
 });
 
 test("patched checkout.ts contains its paths", () => {
   const src = read("packages/openui-cli/src/lib/checkout.ts");
+  assert.ok(/realpathSync/.test(src), "local source paths do not resolve symlinks");
+  assert.ok(/decodeURIComponent/.test(src), "repository paths are not checked for encoded traversal");
+  assert.ok(/MAX_SOURCE_FILE_BYTES/.test(src), "remote source fetch is unbounded");
+  assert.ok(/isSymbolicLink/.test(src), "source copy follows symlinks");
   assert.ok(/resolveWithin|startsWith\(.*resolved|escapes/i.test(src), "no containment check");
 });
 

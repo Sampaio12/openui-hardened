@@ -6,8 +6,6 @@ import path from "node:path";
 import fs from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 
-const HTTP_URL_RE = /^https?:\/\/[^/]+/i;
-
 export function validateApiBaseUrl(baseUrl, { allowInsecureLoopback = true } = {}) {
   let url;
   try {
@@ -23,7 +21,10 @@ export function validateApiBaseUrl(baseUrl, { allowInsecureLoopback = true } = {
   if (url.protocol === "http:" && !(allowInsecureLoopback && isLoopback)) {
     throw new Error("baseUrl must use https: outside loopback hosts");
   }
-  if (url.username || url.password) throw new Error("baseUrl must not embed credentials");
+  const authority = url.href.split("//")[1]?.split(/[/?#]/, 1)[0] ?? "";
+  if (url.username || url.password || authority.includes("@")) {
+    throw new Error("baseUrl must not embed credentials");
+  }
   if (url.search || url.hash) throw new Error("baseUrl must not contain query or fragment");
   return url.toString().replace(/\/+$/, "");
 }
@@ -153,7 +154,9 @@ export function isSafeRawGithubUrl(value) {
     const url = new URL(value);
     return url.protocol === "https:" &&
       url.hostname === "raw.githubusercontent.com" &&
-      !url.username && !url.password && (!url.port || url.port === "443");
+      !url.username && !url.password &&
+      !(url.href.split("//")[1]?.split(/[/?#]/, 1)[0] ?? "").includes("@") &&
+      (!url.port || url.port === "443");
   } catch {
     return false;
   }

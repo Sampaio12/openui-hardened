@@ -135,8 +135,10 @@ documents the rest:
 - `securityLevel: "strict"` pinned explicitly; `%%{init: …}%%` directives
   stripped before render; rendered SVG scrubbed before
   `dangerouslySetInnerHTML`: active/embedded elements and animation,
-  event handlers, and all style/src/href attributes (quoted or unquoted)
-  are removed. Mermaid strict mode and DOMPurify remain the primary sanitizer.
+  event handlers and all src/href attributes (quoted or unquoted) are removed;
+  style blocks/attributes are retained only when they contain no URL or
+  executable CSS constructs. Mermaid strict mode and DOMPurify remain the
+  primary sanitizer.
 
 ## L4 — CLI path traversal + repo validation (Low)
 

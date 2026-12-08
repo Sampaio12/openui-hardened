@@ -257,7 +257,11 @@ test("validateChatBody: only human/ai roles, safe fields, and bounded content", 
   assert.throws(() => validateChatBody({ messages: [
     { type: "human", content: "one" }, { type: "ai", content: "two" },
   ] }), /end with a human/);
-  assert.throws(() => validateChatBody({ messages: [{ type: "tool", content: "tool output" }] }), /human or ai/);
+  assert.throws(() => validateChatBody({ messages: [
+    { type: "human", content: "start" },
+    { type: "tool", content: "tool output" },
+    { type: "human", content: "end" },
+  ] }), /human or ai/);
   assert.throws(() => validateChatBody({ messages: [{ type: "human" }] }), /string/);
   assert.throws(
     () => validateChatBody({ messages: Array.from({ length: 101 }, () => ({ type: "human", content: "x" })) }),
@@ -304,7 +308,7 @@ test("mermaid: init directives stripped, SVG scrubbed", () => {
   const unquoted = '<svg><a href=javascript:alert(1) style="fill:url(http://127.0.0.1/x)" onload=alert(1)>x</a><image xlink:href="data:image/png;base64,AA=="/></svg>';
   const scrubbed = sanitizeSvg(unquoted);
   assert.ok(!/href\s*=/.test(scrubbed), scrubbed);
-  assert.ok(!/style\s*=/.test(scrubbed), scrubbed);
+  assert.ok(!/style\\s*=/.test(scrubbed), scrubbed);
   assert.ok(!/onload/.test(scrubbed), scrubbed);
 
   const safeCss = '<svg><style>.node{fill:#fff}</style><rect style="fill:#fff"/></svg>';

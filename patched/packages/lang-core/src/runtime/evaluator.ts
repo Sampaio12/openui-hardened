@@ -31,10 +31,55 @@ import { evaluatePropCore } from "./evaluate-prop";
 // ── Hardened fork (AUDIT.md M5) ─────────────────────────────────────────────
 // Prototype-chain fields are never readable through Member/Index access.
 // Mirrors `isSafeMemberField` in packages/security-hardening/src/memberGuard.mjs.
-const BLOCKED_MEMBER_FIELDS = new Set(["__proto__", "constructor", "prototype"]);
+const BLOCKED_MEMBER_FIELDS = new Set([
+  "__proto__", "constructor", "prototype",
+  "__definegetter__", "__definesetter__", "__lookupgetter__", "__lookupsetter__",
+  "tostring", "tolocalestring", "valueof", "hasownproperty",
+  "isprototypeof", "propertyisenumerable",
+]);
 
-function isSafeMemberField(field: string): boolean {
-  return !BLOCKED_MEMBER_FIELDS.has(String(field).trim().toLowerCase());
+function normalizeMemberField(field: unknown): string | null {
+  if (typeof field === "string") return field;
+  if (typeof field === "number" && Number.isFinite(field)) return String(field);
+  return null;
+}
+
+function isSafeMemberField(field: unknown): boolean {
+  const key = normalizeMemberField(field);
+  return key !== null && key.trim() !== "" &&
+    !BLOCKED_MEMBER_FIELDS.has(key.trim().toLowerCase());
+}
+
+function ownDataValue(obj: unknown, key: string): unknown {
+  if (obj === null || obj === undefined) return null;
+  if (typeof obj === "string" && key === "length") return obj.length;
+  if (typeof obj !== "object" && typeof obj !== "function") return null;
+  let descriptor: PropertyDescriptor | undefined;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    return null;
+  }
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, "value")) return null;
+  const value = descriptor.value;
+  return typeof value === "function" ? null : (value ?? null);
+}
+
+function safeMemberGet(obj: unknown, field: unknown): unknown {
+  const key = normalizeMemberField(field);
+  if (key === null || !isSafeMemberField(key) || obj === null || obj === undefined) return null;
+  if (Array.isArray(obj)) {
+    if (key === "length") return obj.length;
+    return obj.map((item) => ownDataValue(item, key));
+  }
+  return ownDataValue(obj, key);
+}
+
+function safeIndexGet(obj: unknown, index: unknown): unknown {
+  const key = normalizeMemberField(index);
+  if (key === null || !isSafeMemberField(key) || obj === null || obj === undefined) return null;
+  if (Array.isArray(obj) && !/^(0|[1-9]\d*)$/.test(key)) return null;
+  return ownDataValue(obj, key);
 }
 
 /** Optional schema context for reactive-aware evaluation. */
@@ -259,33 +304,15 @@ export function evaluate(
 
     // ── Member access ─────────────────────────────────────────────────────
     case "Member": {
-      const obj = evaluate(node.obj, context) as any;
-      if (obj == null) return null;
-      // Hardened fork (AUDIT.md M5): the field comes from model output.
-      // Never expose the prototype chain: `$x.__proto__`, `$x.constructor`
-      // and `$x.prototype` all read as null. (Reads only — the DSL has no
-      // method-call node, so this was exposure, not RCE — but it must not
-      // be reachable at all.)
-      if (!isSafeMemberField(node.field)) return null;
-      // Array pluck: if obj is an array, extract field from every element
-      if (Array.isArray(obj)) {
-        if (node.field === "length") return obj.length;
-        return obj.map((item: any) => item?.[node.field] ?? null);
-      }
-      return obj[node.field];
+      const obj = evaluate(node.obj, context);
+      return safeMemberGet(obj, node.field);
     }
 
     // ── Index access ──────────────────────────────────────────────────────
     case "Index": {
-      const obj = evaluate(node.obj, context) as any;
+      const obj = evaluate(node.obj, context);
       const idx = evaluate(node.index, context);
-      if (obj == null || idx == null) return null;
-      // Hardened fork (AUDIT.md M5): same denylist as Member access.
-      if (typeof idx === "string" && !isSafeMemberField(idx)) return null;
-      if (Array.isArray(obj)) {
-        return obj[toNumber(idx)];
-      }
-      return obj[String(idx)];
+      return safeIndexGet(obj, idx);
     }
 
     // ── Assignment ────────────────────────────────────────────────────────

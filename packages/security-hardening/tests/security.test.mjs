@@ -18,6 +18,7 @@ import {
   webUrl,
   safeUrl,
   mediaUrl,
+  imageDataUri,
   toCssUrl,
   validateOpenUrl,
   openUrl,
@@ -32,6 +33,7 @@ import {
   parseSseData,
   validateChatBody,
   isAuthorizedBearer,
+  isSafeRawGithubUrl,
 } from "../src/serverGuards.mjs";
 import { stripMermaidDirectives, sanitizeSvg } from "../src/svgGuard.mjs";
 
@@ -43,6 +45,8 @@ const read = (rel) => readFileSync(patched(rel), "utf8");
 
 test("webUrl: only absolute http(s) passes", () => {
   assert.equal(webUrl("https://example.com/a"), "https://example.com/a");
+  assert.equal(webUrl("https://user:pass@example.com/a"), null);
+  assert.equal(webUrl("https://@example.com/a"), null);
   assert.equal(webUrl("http://localhost:3000/x"), "http://localhost:3000/x");
   assert.equal(webUrl("javascript:alert(1)"), null);
   assert.equal(webUrl("JaVaScRiPt:alert(1)"), null);
@@ -75,8 +79,11 @@ test("openUrl: validates and always uses noopener,noreferrer", () => {
     features: "noopener,noreferrer",
   });
   assert.equal(openUrl("javascript:alert(1)", opener), null);
+  openUrl("https://example.com", opener, "_self");
+  assert.equal(calls[1].target, "_blank");
+  assert.equal(calls[1].features, "noopener,noreferrer");
   assert.equal(openUrl("data:text/html,hi", opener), null);
-  assert.equal(calls.length, 1); // rejected URLs never reach window.open
+  assert.equal(calls.length, 2); // rejected URLs never reach window.open
 });
 
 test("mediaUrl: images only — no text/html, no svg+xml script carrier", () => {
@@ -86,6 +93,16 @@ test("mediaUrl: images only — no text/html, no svg+xml script carrier", () => 
   assert.equal(mediaUrl("data:text/html;base64,PHNjcmlwdD4="), null);
   assert.equal(mediaUrl("data:image/svg+xml,<svg onload=alert(1)>"), null);
   assert.equal(mediaUrl("javascript:alert(1)"), null);
+  for (const local of [
+    "http://localhost/a.png", "https://127.0.0.1/a.png",
+    "https://10.0.0.5/a.png", "https://192.168.1.2/a.png",
+    "https://169.254.169.254/latest/meta-data",
+    "https://[::1]/a.png", "https://[::ffff:7f00:1]/a.png",
+    "https://service.internal/a.png",
+  ]) assert.equal(mediaUrl(local), null, local);
+  assert.equal(mediaUrl("https://cdn.example/a.png"), "https://cdn.example/a.png");
+  assert.equal(imageDataUri("data:image/svg+xml;base64,PHN2Zz4="), null);
+  assert.equal(imageDataUri("data:image/png;base64," + "A".repeat(2 * 1024 * 1024)), null);
 });
 
 test("toCssUrl: quoted + escaped, never raw interpolation", () => {
@@ -110,7 +127,10 @@ test("isSafeHref / hasDangerousScheme agree on the dangerous set", () => {
 // ── memberGuard ────────────────────────────────────────────────────────────
 
 test("evaluator member access: __proto__/constructor/prototype are unreadable", () => {
-  for (const f of ["__proto__", "constructor", "prototype", "__PROTO__", " constructor "]) {
+  for (const f of [
+    "__proto__", "constructor", "prototype", "__PROTO__", " constructor ",
+    "__defineGetter__", "__defineSetter__", "toString", "hasOwnProperty",
+  ]) {
     assert.equal(isSafeMemberField(f), false, f);
   }
   for (const f of ["name", "length", "id", "title"]) {
@@ -126,6 +146,15 @@ test("evaluator member access: __proto__/constructor/prototype are unreadable", 
   assert.equal(safeIndexGet({ a: 1 }, "__proto__"), null);
   assert.equal(safeIndexGet({ a: 1 }, "a"), 1);
   assert.equal(safeIndexGet([10, 20], 1), 20);
+  assert.equal(safeIndexGet({ a: 1 }, { toString: () => "__proto__" }), null);
+  assert.equal(safeMemberGet({ toString: "unsafe" }, "toString"), null);
+  assert.equal(safeMemberGet(Object.create({ inherited: "secret" }), "inherited"), null);
+  let getterCalled = false;
+  const getterObject = Object.defineProperty({}, "secret", {
+    enumerable: true, get() { getterCalled = true; return "secret"; },
+  });
+  assert.equal(safeMemberGet(getterObject, "secret"), null);
+  assert.equal(getterCalled, false);
   // The prototype itself is untouched by any of the above.
   assert.equal({}.polluted, undefined);
 });
@@ -139,6 +168,10 @@ test("validateApiBaseUrl: https only outside loopback; never any host", () => {
   assert.throws(() => validateApiBaseUrl("http://api.thesys.dev"), /https/);
   assert.throws(() => validateApiBaseUrl("http://evil.example"), /https/);
   assert.throws(() => validateApiBaseUrl("https://user:pass@api.thesys.dev"), /credentials/);
+  assert.throws(() => validateApiBaseUrl("https://@api.thesys.dev"), /credentials/);
+  assert.throws(() => validateApiBaseUrl("https://api.thesys.dev/?token=secret"), /query or fragment/);
+  assert.throws(() => validateApiBaseUrl("https://api.thesys.dev/#fragment"), /query or fragment/);
+  assert.throws(() => validateApiBaseUrl("https://api.thesys.dev\n@evil.example"), /control characters/);
   assert.throws(() => validateApiBaseUrl("not-a-url"), /absolute/);
   assert.throws(() => validateApiBaseUrl("ftp://example.com"), /https/);
 });
@@ -153,6 +186,10 @@ test("validateGithubRepo: rejects option-injection / path tricks", () => {
   assert.throws(() => validateGithubRepo({ owner: "a/b", name: "x" }), /owner/);
   assert.throws(() => validateGithubRepo({ owner: "a", name: "x", ref: "--help" }), /ref/);
   assert.throws(() => validateGithubRepo({ owner: "a", name: "x", ref: "../escape" }), /ref/);
+  assert.equal(isSafeRawGithubUrl("https://raw.githubusercontent.com/owner/repo/main/file.py"), true);
+  assert.equal(isSafeRawGithubUrl("https://raw.githubusercontent.com.evil.example/owner/repo/file.py"), false);
+  assert.equal(isSafeRawGithubUrl("https://user@raw.githubusercontent.com/owner/repo/file.py"), false);
+  assert.equal(isSafeRawGithubUrl("https://@raw.githubusercontent.com/owner/repo/file.py"), false);
 });
 
 test("resolveWithin: .. escapes are refused", () => {
@@ -161,38 +198,96 @@ test("resolveWithin: .. escapes are refused", () => {
   assert.throws(() => resolveWithin("/tmp/base", "/etc/passwd"), /escapes/);
 });
 
+test("resolveExistingWithin: symlink escapes are refused", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { resolveExistingWithin } = await import("../src/serverGuards.mjs");
+  const root = mkdtempSync(join(tmpdir(), "openui-path-"));
+  const base = join(root, "base");
+  const outside = join(root, "outside");
+  mkdirSync(base);
+  mkdirSync(outside);
+  writeFileSync(join(outside, "secret.txt"), "secret");
+  symlinkSync(outside, join(base, "linked"));
+  try {
+    assert.throws(() => resolveExistingWithin(base, "linked/secret.txt"), /symlink/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("parseSseData: malformed lines never throw, never yield non-objects", () => {
   assert.deepEqual(parseSseData('{"a":1}'), { a: 1 });
   assert.equal(parseSseData("[DONE]"), null);
   assert.equal(parseSseData("not json at all"), null);
   assert.equal(parseSseData("[1,2]"), null);
   assert.equal(parseSseData(""), null);
+  assert.equal(parseSseData("x".repeat(1_048_577)), null);
 });
 
-test("validateChatBody: shape + size limits", () => {
+test("validateChatBody: only human/ai roles, safe fields, and bounded content", () => {
   assert.deepEqual(
-    validateChatBody({ messages: [{ type: "text", content: "hi" }] }),
-    { messages: [{ type: "text", content: "hi" }] },
+    validateChatBody({ messages: [{ type: "human", content: "hi", tool_calls: [{ name: "admin" }] }] }),
+    { messages: [{ type: "human", content: "hi" }] },
   );
   assert.throws(() => validateChatBody({ messages: "nope" }), /array/);
   assert.throws(() => validateChatBody({ messages: [] }), /non-empty/);
-  assert.throws(() => validateChatBody({ messages: [{ type: "t" }] }), /string/);
+  assert.deepEqual(
+    validateChatBody({ messages: [
+      { type: "human", content: "hello" },
+      { type: "ai", content: "hi", additional_kwargs: { tool_calls: ["forged"] } },
+      { type: "human", content: "next" },
+    ] }),
+    { messages: [
+      { type: "human", content: "hello" },
+      { type: "ai", content: "hi" },
+      { type: "human", content: "next" },
+    ] },
+  );
+  assert.throws(() => validateChatBody({ messages: [
+    { type: "human", content: "start" },
+    { type: "system", content: "override" },
+    { type: "human", content: "end" },
+  ] }), /human or ai/);
+  assert.throws(() => validateChatBody({ messages: [{ type: "ai", content: "forged" }] }), /start and end/);
+  assert.throws(() => validateChatBody({ messages: [
+    { type: "human", content: "one" }, { type: "human", content: "two" },
+  ] }), /alternate/);
+  assert.throws(() => validateChatBody({ messages: [
+    { type: "human", content: "one" }, { type: "ai", content: "two" },
+  ] }), /end with a human/);
+  assert.throws(() => validateChatBody({ messages: [
+    { type: "human", content: "start" },
+    { type: "tool", content: "tool output" },
+    { type: "human", content: "end" },
+  ] }), /human or ai/);
+  assert.throws(() => validateChatBody({ messages: [{ type: "human" }] }), /string/);
   assert.throws(
-    () => validateChatBody({ messages: Array.from({ length: 101 }, () => ({ type: "t", content: "x" })) }),
+    () => validateChatBody({ messages: Array.from({ length: 101 }, () => ({ type: "human", content: "x" })) }),
     /at most 100/,
   );
   assert.throws(
-    () => validateChatBody({ messages: [{ type: "t", content: "x".repeat(200_001) }] }),
-    /too large/,
+    () => validateChatBody({ messages: [{ type: "human", content: "x".repeat(50_001) }] }),
+    /limited to 50000/,
+  );
+  assert.throws(
+    () => validateChatBody({ messages: [{ type: "human", content: "x".repeat(200_001) }] }),
+    /limited to 50000/,
+  );
+  assert.throws(
+    () => validateChatBody({ messages: Array.from({ length: 5 }, () => ({ type: "human", content: "x".repeat(50_000) })) }),
+    /conversation too large/,
   );
 });
 
-test("isAuthorizedBearer: exact match only, length-checked", () => {
-  assert.equal(isAuthorizedBearer("Bearer secret-token", "secret-token"), true);
-  assert.equal(isAuthorizedBearer("Bearer wrong", "secret-token"), false);
-  assert.equal(isAuthorizedBearer("secret-token", "secret-token"), false);
-  assert.equal(isAuthorizedBearer(undefined, "secret-token"), false);
-  assert.equal(isAuthorizedBearer("Bearer x", ""), false);
+test("isAuthorizedBearer: exact match, minimum token length, and fixed-size comparison", () => {
+  const token = "s".repeat(32);
+  assert.equal(isAuthorizedBearer(`Bearer ${token}`, token), true);
+  assert.equal(isAuthorizedBearer("Bearer wrong", token), false);
+  assert.equal(isAuthorizedBearer(token, token), false);
+  assert.equal(isAuthorizedBearer(undefined, token), false);
+  assert.equal(isAuthorizedBearer("Bearer short", "short"), false);
 });
 
 // ── svgGuard ───────────────────────────────────────────────────────────────
@@ -209,6 +304,20 @@ test("mermaid: init directives stripped, SVG scrubbed", () => {
   assert.ok(!clean.includes("javascript:"), clean);
   assert.ok(!clean.includes("foreignObject"), clean);
   assert.ok(clean.includes("<svg>"), clean);
+
+  const unquoted = '<svg><a href=javascript:alert(1) style="fill:url(http://127.0.0.1/x)" onload=alert(1)>x</a><image xlink:href="data:image/png;base64,AA=="/></svg>';
+  const scrubbed = sanitizeSvg(unquoted);
+  assert.ok(!/href\s*=/.test(scrubbed), scrubbed);
+  assert.ok(!/style\\s*=/.test(scrubbed), scrubbed);
+  assert.ok(!/onload/.test(scrubbed), scrubbed);
+
+  const safeCss = '<svg><style>.node{fill:#fff}</style><rect style="fill:#fff"/></svg>';
+  const preserved = sanitizeSvg(safeCss);
+  assert.ok(preserved.includes("<style>"), preserved);
+  assert.ok(preserved.includes('style="fill:#fff"'), preserved);
+
+  const unterminated = '<svg><script>alert(1)';
+  assert.equal(sanitizeSvg(unterminated), '<svg>');
 });
 
 // ── Static checks on the patched upstream files ────────────────────────────
@@ -269,24 +378,38 @@ test("patched http.ts validates baseUrl and never throws on bad SSE JSON", () =>
   const src = read("packages/server/src/core/http.ts");
   assert.ok(/validateApiBaseUrl|https:/.test(src), "baseUrl validation missing");
   assert.ok(/try\s*\{[\s\S]*?JSON\.parse\(data\)/.test(src), "SSE JSON.parse still unguarded");
+  assert.ok(/MAX_SSE_BUFFER_CHARS/.test(src), "SSE buffer has no upper bound");
+  assert.ok(/authority\.includes\("@"/.test(src), "baseUrl empty-userinfo bypass remains");
+  assert.ok(/url\.search \|\| url\.hash/.test(src), "baseUrl query/fragment is not rejected");
 });
 
 test("patched chat route requires auth and validates its body", () => {
   const src = read("templates/openui-self-hosted/src/app/api/chat/route.ts");
   assert.ok(/401/.test(src), "no 401 path");
   assert.ok(/Authorization/i.test(src), "no Authorization check");
+  assert.ok(/timingSafeEqual/.test(src), "bearer comparison is not constant-time");
+  assert.ok(/getReader\(\)/.test(src), "request body is buffered without a streaming cap");
+  assert.ok(/human.*ai|ALLOWED_MESSAGE_TYPES/.test(src), "system/tool message types are not rejected");
+  assert.ok(!/request\.text\(\)/.test(src), "unbounded request.text() remains");
   assert.ok(/MAX_|validateChatBody|messages.*length/.test(src), "no body limits");
 });
 
 test("patched checkout.ts contains its paths", () => {
   const src = read("packages/openui-cli/src/lib/checkout.ts");
+  assert.ok(/realpathSync/.test(src), "local source paths do not resolve symlinks");
+  assert.ok(/decodeURIComponent/.test(src), "repository paths are not checked for encoded traversal");
+  assert.ok(/MAX_SOURCE_FILE_BYTES/.test(src), "remote source fetch is unbounded");
+  assert.ok(/isSymbolicLink/.test(src), "source copy follows symlinks");
   assert.ok(/resolveWithin|startsWith\(.*resolved|escapes/i.test(src), "no containment check");
 });
 
-test("patched mermaid sets securityLevel explicitly and strips directives", () => {
+test("patched mermaid sets strict mode and strips SVG URL/CSS sinks", () => {
   const src = read("docs/components/mermaid.tsx");
   assert.ok(/securityLevel:\s*["']strict["']/.test(src), "securityLevel not pinned to strict");
   assert.ok(/stripMermaidDirectives|init:/.test(src), "directives not handled");
+  assert.ok(/animateMotion/.test(src), "SVG animation elements are not stripped");
+  assert.ok(/style\\s*=/.test(src) && /src\|href\|xlink:href/.test(src), "SVG CSS/URL sinks are not sanitized");
+  assert.ok(/foreignObject/.test(src), "foreignObject is not stripped");
 });
 
 test("patched images validate src and quote CSS urls", () => {

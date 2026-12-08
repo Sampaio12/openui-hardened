@@ -14,17 +14,21 @@ that still navigates somewhere.
 
 **File:** `patched/templates/openui-self-hosted/src/app/api/chat/route.ts`
 
-- `Authorization: Bearer <OPENUI_CHAT_TOKEN>` is now required; the token
-  comes from the `OPENUI_CHAT_TOKEN` env var. Comparison is length-checked
-  and constant-time-ish (xor accumulation).
-- **Fail closed:** if `OPENUI_CHAT_TOKEN` is unset, the route answers
-  `503` instead of serving the world.
-- Body capped at 1 MB; `messages` validated (non-empty array, ≤ 100
-  messages, ≤ 200k chars total, `{type, content}` strings).
-- **Still to do (deployer):** rate limiting. Add a per-IP limiter in
-  middleware or put the deployment behind Vercel/Cloudflare WAF rules.
-  The same treatment should be applied to the `examples/*/backend`
-  chat routes (AUDIT.md L8) before any of them is deployed.
+- `Authorization: Bearer <OPENUI_CHAT_TOKEN>` is required; tokens must be
+  32–256 characters and are compared with Node's `timingSafeEqual`.
+- **Fail closed:** unset or undersized tokens return `503`.
+- The body is read as a stream with a hard 1 MiB byte cap (not buffered
+  first); compressed bodies and non-JSON content types are rejected.
+- Only alternating `human`/`ai` history ending in a human turn is accepted;
+  `system`/`developer`/`tool` roles are rejected and extra message fields
+  (`tool_calls`, metadata, IDs) are stripped. Each message is capped at
+  50k chars, total history at 200k, and message count at 100.
+- **Still to do (deployer):** distributed per-IP rate limiting at the edge
+  (Vercel/Cloudflare WAF or equivalent). Client-supplied AI history is not
+  cryptographically authenticated; never use it as authorization evidence.
+  Sensitive tool workflows need server-persisted/signed history. The same
+  rate-limit/auth treatment must be applied to `examples/*/backend` before
+  public deployment.
 
 ## M1 — @OpenUrl opens model-controlled URLs raw (Medium)
 
@@ -32,9 +36,9 @@ that still navigates somewhere.
 `patched/packages/a2ui/src/Renderer.tsx`,
 `patched/packages/assistant-ui/src/renderers.tsx`
 
-- `react-ui`: `runChatAction` now routes through the existing `safeOpenUrl`
-  (http(s)-only + `noopener,noreferrer`). This was the worst site: no
-  validation **and** no `noopener` (reverse tabnabbing).
+- `react-ui`: `runChatAction` now routes through `safeOpenUrl`
+  (absolute http(s)-only, no userinfo, always `_blank` + `noopener,noreferrer`).
+  This was the worst site: no validation **and** no `noopener` (reverse tabnabbing).
 - `a2ui` / `assistant-ui`: same policy via a local `validateOpenUrl`
   (those packages don't import `react-ui`'s `_shared` utils; if the
   packages are ever consolidated, delete the copies and import the shared
@@ -65,20 +69,21 @@ that still navigates somewhere.
 
 **File:** `patched/packages/server/src/core/http.ts`
 
-- New exported `validateApiBaseUrl`: absolute http(s) URL; plain `http`
-  only for loopback hosts; no embedded credentials. `createCloudApi`
-  throws `invalid_input` otherwise — previously any string was accepted.
-- `stream()`: a malformed SSE `data:` line is skipped instead of throwing
-  out of the generator and killing the stream.
+- Exported `validateApiBaseUrl`: absolute http(s) URL; plain `http` only
+  for exact loopback hosts; rejects userinfo (including empty userinfo),
+  query strings and fragments. `createCloudApi` throws `invalid_input`
+  otherwise — previously any string was accepted.
+- `stream()`: malformed SSE `data:` lines are skipped, and the buffered
+  SSE data is capped at 1 MiB so a server cannot force unbounded line growth.
 
 ## M5 — Evaluator exposes the prototype chain (Medium)
 
 **File:** `patched/packages/lang-core/src/runtime/evaluator.ts`
 
-- Member and Index access deny `__proto__` / `constructor` / `prototype`
-  (case- and whitespace-insensitive) and read `null` instead. Array
-  pluck and `length` behaviour are unchanged. The state store itself was
-  verified safe (Map-backed) and is copied unchanged as evidence.
+- Member and Index access reject prototype mutators and Object prototype
+  methods, coerce the field only once, and read only own data properties.
+  Inherited properties, getters, and function-valued properties are hidden.
+  Array pluck and `length` behaviour remain available for data properties.
 
 ## M6 — Prompt-injection trust boundary (Medium, architectural)
 
@@ -105,7 +110,8 @@ documents the rest:
 `ImageBlock.tsx`; same pair under `patched/packages/react-components/...`
 
 - New `mediaUrl` in both copies of `_shared/utils/safeUrl.ts` (raster
-  `data:` images only). `Image` renders an error state for unsafe `src`;
+  `data:` images only; rejects known local/private literal hosts and credentials).
+  `Image` renders an error state for unsafe `src`;
   `ImageBlock` renders nothing, and its CSS background now uses the
   quoted/escaped `toCssUrl` instead of `` url(${src}) ``.
 - `toCssUrl` now validates as media (so a legit `data:image/*` background
@@ -115,28 +121,37 @@ documents the rest:
 
 **File:** `patched/packages/libraries/intelligent-ui/src/shared/url.ts`
 
-- `mediaUrl` now accepts only `data:image/{png,jpg,gif,webp,avif,bmp,ico};base64,…`.
-  `data:text/html` and `data:image/svg+xml` are rejected.
+`mediaUrl` blocks localhost/private/link-local/metadata literal destinations
+  (including mapped IPv6 and common transition ranges), and accepts only
+  bounded (2 MiB) raster data URIs: png, jpeg, gif, webp, avif, bmp, ico.
+  `data:text/html` and `data:image/svg+xml` are rejected. Hostnames that
+  resolve privately cannot be detected synchronously in the browser; use a
+  controlled image proxy if untrusted hostnames must be supported.
 
 ## L3 — Mermaid: implicit securityLevel + raw SVG (Low)
 
 **File:** `patched/docs/components/mermaid.tsx`
 
 - `securityLevel: "strict"` pinned explicitly; `%%{init: …}%%` directives
-  stripped before render (the first attempt used `[^}]*`, which can never
-  match JSON bodies — fixed to a non-greedy `[\s\S]*?`, caught by the
-  regression tests); rendered SVG scrubbed (script/style/foreignObject,
-  event handlers, dangerous hrefs) before `dangerouslySetInnerHTML`.
+  stripped before render; rendered SVG scrubbed before
+  `dangerouslySetInnerHTML`: active/embedded elements and animation,
+  event handlers and all src/href attributes (quoted or unquoted) are removed;
+  style blocks/attributes are retained only when they contain no URL or
+  executable CSS constructs. Mermaid strict mode and DOMPurify remain the
+  primary sanitizer.
 
 ## L4 — CLI path traversal + repo validation (Low)
 
 **File:** `patched/packages/openui-cli/src/lib/checkout.ts`
 
-- `localSourcePath` resolves the path and rejects anything outside
-  `OPENUI_SOURCE_DIR`.
+- `localSourcePath` checks real filesystem paths, rejecting symlink escapes.
+- Repository paths reject dot segments, encoded traversal, encoded
+  separators, NULs, and Windows drive prefixes; raw GitHub URL segments are
+  encoded individually.
+- Source fetches are capped at 10 MiB and Git stdout/stderr at 1 MiB.
+  Directory copies skip symlinks.
 - `resolveSourceRepo` validates owner/name against the GitHub charset.
-  The git `ref` is fixed to `main`/`HEAD` and needs no validation; if a
-  caller-supplied ref is ever added, gate it the same way.
+  The git `ref` is fixed to `main`/`HEAD` and needs no validation.
 
 ## L5 / L6 / L7 / L8 — documented, minimal or no code change
 

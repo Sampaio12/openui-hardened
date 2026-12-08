@@ -80,9 +80,13 @@ const envApiKey = (): string | undefined =>
 // embedded credentials. Mirrors `validateApiBaseUrl` in
 // packages/security-hardening/src/serverGuards.mjs.
 export function validateApiBaseUrl(baseUrl: string): string {
+  const rawBaseUrl = baseUrl.trim();
+  if (/[\\u0000-\\u001f\\u007f]/.test(rawBaseUrl)) {
+    throw new OpenUIApiError("baseUrl contains control characters", "invalid_input", 400);
+  }
   let url: URL;
   try {
-    url = new URL(baseUrl);
+    url = new URL(rawBaseUrl);
   } catch {
     throw new OpenUIApiError("baseUrl must be an absolute http(s) URL", "invalid_input", 400);
   }
@@ -94,7 +98,7 @@ export function validateApiBaseUrl(baseUrl: string): string {
   if (url.protocol === "http:" && !isLoopback) {
     throw new OpenUIApiError("baseUrl must use https: outside loopback hosts", "invalid_input", 400);
   }
-  const authority = baseUrl.match(/^https?:\/\/([^/?#]*)/i)?.[1] ?? "";
+  const authority = rawBaseUrl.match(/^https?:\/\/([^/?#]*)/i)?.[1] ?? "";
   if (url.username || url.password || authority.includes("@")) {
     throw new OpenUIApiError("baseUrl must not embed credentials", "invalid_input", 400);
   }

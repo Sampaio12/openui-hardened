@@ -24,18 +24,26 @@ function stripMermaidDirectives(chart: string): string {
 
 function sanitizeSvg(svg: string): string {
   let out = svg;
-  // Remove active/embedded content, including unterminated elements through EOF.
   out = out.replace(
-    /<(script|style|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
+    /<(script|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
     "",
   );
   out = out.replace(
-    /<(script|style|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*\/?>/gi,
+    /<(script|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*\/?>/gi,
     "",
   );
-  // Strip event handlers and all automatic URL/CSS sinks, including unquoted attributes.
+  const unsafeCss = /(?:url\s*\(|@import|expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|data\s*:|\\)/i;
+  out = out.replace(/<style\b[^>]*>[\s\S]*?(?:<\/style\s*>|$)/gi, (whole) => {
+    if (!/<\/style\s*>$/i.test(whole) || unsafeCss.test(whole)) return "";
+    return whole;
+  });
+  out = out.replace(
+    /\s+style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (whole, doubleQuoted, singleQuoted, unquoted) =>
+      unsafeCss.test(doubleQuoted ?? singleQuoted ?? unquoted ?? "") ? "" : whole,
+  );
   out = out.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-  out = out.replace(/\s+(?:style|src|href|xlink:href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  out = out.replace(/\s+(?:src|href|xlink:href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
   return out;
 }
 

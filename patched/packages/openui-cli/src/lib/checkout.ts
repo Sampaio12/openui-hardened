@@ -117,7 +117,7 @@ function posixRepoPath(repoPath: string, allowRoot = false): string {
     }
     if (!segment || segment === "." || segment === ".." ||
         decoded === "." || decoded === ".." || decoded.includes("/") ||
-        decoded.includes("\\\\") || decoded.includes("\\0") ||
+        decoded.includes("\\") || decoded.includes("\0") ||
         /^[A-Za-z]:$/.test(decoded)) {
       throw new CreateError("source_checkout", "Repository path contains an unsafe segment.", "filesystem", "SOURCE_INVALID");
     }
@@ -131,7 +131,7 @@ const MAX_GIT_OUTPUT_CHARS = 1 * 1024 * 1024;
 async function readResponseTextLimited(response: Response): Promise<string> {
   const length = response.headers.get("content-length");
   if (length !== null) {
-    if (!/^\\d+$/.test(length) || Number(length) > MAX_SOURCE_FILE_BYTES) {
+    if (!/^\d+$/.test(length) || Number(length) > MAX_SOURCE_FILE_BYTES) {
       throw new CreateError("source_checkout", "Source file exceeds the 10 MiB limit.", "filesystem", "SOURCE_TOO_LARGE");
     }
   }

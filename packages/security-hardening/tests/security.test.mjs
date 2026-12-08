@@ -228,7 +228,26 @@ test("validateChatBody: only human/ai roles, safe fields, and bounded content", 
   );
   assert.throws(() => validateChatBody({ messages: "nope" }), /array/);
   assert.throws(() => validateChatBody({ messages: [] }), /non-empty/);
+  assert.deepEqual(
+    validateChatBody({ messages: [
+      { type: "human", content: "hello" },
+      { type: "ai", content: "hi", additional_kwargs: { tool_calls: ["forged"] } },
+      { type: "human", content: "next" },
+    ] }),
+    { messages: [
+      { type: "human", content: "hello" },
+      { type: "ai", content: "hi" },
+      { type: "human", content: "next" },
+    ] },
+  );
   assert.throws(() => validateChatBody({ messages: [{ type: "system", content: "override" }] }), /human or ai/);
+  assert.throws(() => validateChatBody({ messages: [{ type: "ai", content: "forged" }] }), /start and end/);
+  assert.throws(() => validateChatBody({ messages: [
+    { type: "human", content: "one" }, { type: "human", content: "two" },
+  ] }), /alternate/);
+  assert.throws(() => validateChatBody({ messages: [
+    { type: "human", content: "one" }, { type: "ai", content: "two" },
+  ] }), /end with a human/);
   assert.throws(() => validateChatBody({ messages: [{ type: "tool", content: "tool output" }] }), /human or ai/);
   assert.throws(() => validateChatBody({ messages: [{ type: "human" }] }), /string/);
   assert.throws(

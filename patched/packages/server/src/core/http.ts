@@ -81,7 +81,7 @@ const envApiKey = (): string | undefined =>
 // packages/security-hardening/src/serverGuards.mjs.
 export function validateApiBaseUrl(baseUrl: string): string {
   const rawBaseUrl = baseUrl.trim();
-  if (/[\\u0000-\\u001f\\u007f]/.test(rawBaseUrl)) {
+  if (/[\u0000-\u001f\u007f]/.test(rawBaseUrl)) {
     throw new OpenUIApiError("baseUrl contains control characters", "invalid_input", 400);
   }
   let url: URL;

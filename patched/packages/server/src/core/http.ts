@@ -89,16 +89,22 @@ export function validateApiBaseUrl(baseUrl: string): string {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new OpenUIApiError("baseUrl must use https: (or http: for loopback only)", "invalid_input", 400);
   }
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
   if (url.protocol === "http:" && !isLoopback) {
     throw new OpenUIApiError("baseUrl must use https: outside loopback hosts", "invalid_input", 400);
   }
-  if (url.username || url.password) {
+  const authority = baseUrl.match(/^https?:\/\/([^/?#]*)/i)?.[1] ?? "";
+  if (url.username || url.password || authority.includes("@")) {
     throw new OpenUIApiError("baseUrl must not embed credentials", "invalid_input", 400);
+  }
+  if (url.search || url.hash) {
+    throw new OpenUIApiError("baseUrl must not contain query or fragment", "invalid_input", 400);
   }
   return url.toString().replace(/\/+$/, "");
 }
+
+const MAX_SSE_BUFFER_CHARS = 1 * 1024 * 1024;
 
 export function createCloudApi(options: OpenUIClientOptions): CloudApi {
   if (options.appId !== undefined && (typeof options.appId !== "string" || !options.appId.trim())) {
@@ -170,6 +176,9 @@ export function createCloudApi(options: OpenUIClientOptions): CloudApi {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) return;
+        if (value.length > MAX_SSE_BUFFER_CHARS || buffer.length + value.length > MAX_SSE_BUFFER_CHARS) {
+          throw new OpenUIApiError("OpenUI Cloud SSE event exceeded the 1 MiB buffer limit", "invalid_response");
+        }
         buffer += value;
         let end: number;
         while ((end = buffer.indexOf("\n")) !== -1) {
@@ -177,6 +186,9 @@ export function createCloudApi(options: OpenUIClientOptions): CloudApi {
           buffer = buffer.slice(end + 1);
           if (!line.startsWith("data:")) continue;
           const data = line.slice(5).trim();
+          if (data.length > MAX_SSE_BUFFER_CHARS) {
+            throw new OpenUIApiError("OpenUI Cloud SSE event exceeded the 1 MiB limit", "invalid_response");
+          }
           if (data === "[DONE]") return;
           // Hardened fork (AUDIT.md M4): a malformed SSE line used to throw
           // out of the generator and kill the whole stream. Skip it instead.

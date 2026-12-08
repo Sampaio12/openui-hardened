@@ -24,16 +24,18 @@ function stripMermaidDirectives(chart: string): string {
 
 function sanitizeSvg(svg: string): string {
   let out = svg;
-  out = out.replace(/<(script|style|foreignObject|iframe|object|embed|form|base)[\s>][\s\S]*?<\/\1\s*>/gi, "");
-  out = out.replace(/<(script|style|foreignObject|iframe|object|embed|form|base)\b[^>]*\/?>/gi, "");
-  out = out.replace(/\s+on\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  // Remove active/embedded content, including unterminated elements through EOF.
   out = out.replace(
-    /(\s+(?:href|xlink:href)\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi,
-    (match, attr, dq, sq) => {
-      const value = (dq ?? sq ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().toLowerCase();
-      return /^(javascript|data|vbscript|file)\s*:/.test(value) ? `${attr}"#"` : match;
-    },
+    /<(script|style|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\\b[^>]*>[\\s\\S]*?(?:<\\/\\1\\s*>|$)/gi,
+    "",
   );
+  out = out.replace(
+    /<(script|style|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\\b[^>]*\\/?>/gi,
+    "",
+  );
+  // Strip event handlers and all automatic URL/CSS sinks, including unquoted attributes.
+  out = out.replace(/\\s+on[a-z0-9_-]+\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, "");
+  out = out.replace(/\\s+(?:style|src|href|xlink:href)\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, "");
   return out;
 }
 

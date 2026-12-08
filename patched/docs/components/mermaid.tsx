@@ -26,16 +26,16 @@ function sanitizeSvg(svg: string): string {
   let out = svg;
   // Remove active/embedded content, including unterminated elements through EOF.
   out = out.replace(
-    /<(script|style|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\\b[^>]*>[\\s\\S]*?(?:<\\/\\1\\s*>|$)/gi,
+    /<(script|style|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
     "",
   );
   out = out.replace(
-    /<(script|style|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\\b[^>]*\\/?>/gi,
+    /<(script|style|foreignObject|iframe|object|embed|form|base|audio|video|animate|animateMotion|animateTransform|set)\b[^>]*\/?>/gi,
     "",
   );
   // Strip event handlers and all automatic URL/CSS sinks, including unquoted attributes.
-  out = out.replace(/\\s+on[a-z0-9_-]+\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, "");
-  out = out.replace(/\\s+(?:style|src|href|xlink:href)\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)/gi, "");
+  out = out.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  out = out.replace(/\s+(?:style|src|href|xlink:href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
   return out;
 }
 

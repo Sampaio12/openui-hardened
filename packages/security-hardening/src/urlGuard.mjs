@@ -1,102 +1,117 @@
 /**
  * urlGuard — URL validation for LLM-controlled sinks.
- *
- * Written from scratch for the openui-hardened fork. Pure functions, no
- * dependencies, no DOM access (except the optional `openUrl` helper, which
- * takes `window.open` as an injected dependency so it stays unit-testable).
- *
- * Policy (mirrors the good parts of upstream `safeUrl`/`webUrl` and extends
- * them to every sink that was found unguarded in the audit):
- *  - navigation (href, window.open): only absolute http(s) URLs.
- *  - images: http(s) + data: URIs whose MIME is image/* only.
- *  - CSS url(): quoted + escaped, never raw interpolation.
- *  - scheme-obfuscation defence: strip ASCII control chars before the check,
- *    because browsers strip them when parsing a scheme (`java\tscript:`).
+ * Pure functions; no DOM access.
  */
 
 const SCHEME_OBFUSCATION_RE = /[\u0000-\u001f\u007f]/g;
 const DANGEROUS_SCHEME_RE = /^\s*(?:javascript|data|vbscript|file)\s*:/i;
+const MAX_IMAGE_DATA_URI_CHARS = 2 * 1024 * 1024;
+const RASTER_MIME_TYPES = new Set([
+  "image/png", "image/jpeg", "image/gif", "image/webp",
+  "image/avif", "image/bmp", "image/x-icon",
+]);
 
-/** Strip control chars that browsers ignore inside a URL scheme. */
 export function deobfuscateScheme(url) {
   return String(url).replace(SCHEME_OBFUSCATION_RE, "");
 }
 
-/** Protocol of an absolute URL, lower-cased, or null when unparsable/relative. */
 export function protocolOf(value) {
   if (typeof value !== "string") return null;
   try {
-    return new URL(value.trim()).protocol;
+    return new URL(deobfuscateScheme(value).trim()).protocol;
   } catch {
     return null;
   }
 }
 
-/**
- * Absolute http(s) URL, or null. This is the ONLY shape allowed for
- * navigation sinks (anchor href, window.open, @OpenUrl actions).
- * Relative URLs are rejected: they would resolve against the host app.
- */
+/** Navigation URLs: absolute HTTP(S), no credentials, no relative resolution. */
 export function webUrl(value) {
   if (typeof value !== "string") return null;
-  const protocol = protocolOf(value);
-  return protocol === "http:" || protocol === "https:" ? value.trim() : null;
+  try {
+    const parsed = new URL(deobfuscateScheme(value).trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
 }
 
-/** Legacy name kept for drop-in use in patched upstream files. */
 export const safeUrl = webUrl;
 
-/**
- * Validate a URL for `window.open`. Returns the URL when it is a safe
- * absolute http(s) URL, otherwise null. The caller must still pass
- * `noopener,noreferrer` (see `openUrl` below).
- */
 export function validateOpenUrl(url) {
   return webUrl(url);
 }
 
-/**
- * Open a URL the way every @OpenUrl handler in this fork must: validated
- * first, `_blank` + `noopener,noreferrer` always. `opener` is injected
- * (normally `window.open`) so tests can pass a spy.
- * Returns the opened window, or null when the URL was rejected.
- */
-export function openUrl(url, opener, target = "_blank") {
+/** Always opens in a new isolated tab; callers cannot override target/features. */
+export function openUrl(url, opener) {
   const safe = validateOpenUrl(url);
   if (!safe || typeof opener !== "function") return null;
-  return opener(safe, target, "noopener,noreferrer");
+  return opener(safe, "_blank", "noopener,noreferrer");
 }
 
-/** data: URI whose MIME type is image/*, or null. No text/html, no svg+xml scripts. */
 export function imageDataUri(value) {
-  if (typeof value !== "string") return null;
-  const m = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(
-    value.trim(),
-  );
+  if (typeof value !== "string" || value.length > MAX_IMAGE_DATA_URI_CHARS) return null;
+  const m = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(value.trim());
   if (!m) return null;
-  // SVG can carry script/event handlers; only raster images are allowed inline.
-  if (m[1].toLowerCase() === "image/svg+xml") return null;
+  if (!RASTER_MIME_TYPES.has(m[1].toLowerCase())) return null;
   return value.trim();
 }
 
-/**
- * Media source for <img>: http(s) URL or an image/* data: URI, else null.
- * Unlike upstream `mediaUrl`, this rejects `data:text/html` and
- * `data:image/svg+xml` outright.
- */
+function isPrivateIpv4(host) {
+  const parts = host.split(".");
+  if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part))) return false;
+  const octets = parts.map(Number);
+  if (octets.some((n) => n < 0 || n > 255)) return false;
+  const [a, b] = octets;
+  return (
+    a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && (b === 168 || b === 0 || b === 2)) ||
+    (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+    (a === 203 && b === 0 && octets[2] === 113) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+function isPrivateMediaHost(rawHost) {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (
+    host === "localhost" || host.endsWith(".localhost") ||
+    host.endsWith(".local") || host.endsWith(".internal") ||
+    host === "metadata" || host === "metadata.google.internal"
+  ) return true;
+  if (isPrivateIpv4(host)) return true;
+  if (host === "::" || host === "::1" || host.startsWith("fc") ||
+      host.startsWith("fd") || /^fe[89ab]/.test(host) || host.startsWith("ff")) return true;
+
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+  if (mapped) {
+    const high = parseInt(mapped[1], 16);
+    const low = parseInt(mapped[2], 16);
+    const ipv4 = `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+    return isPrivateIpv4(ipv4);
+  }
+  return host.startsWith("2001:db8:");
+}
+
+/** Media sources trigger automatic browser requests; block local/private destinations. */
 export function mediaUrl(value) {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (trimmed.toLowerCase().startsWith("data:")) return imageDataUri(trimmed);
-  return webUrl(trimmed);
+  const safe = webUrl(trimmed);
+  if (!safe) return null;
+  try {
+    const parsed = new URL(safe);
+    if (isPrivateMediaHost(parsed.hostname)) return null;
+    return safe;
+  } catch {
+    return null;
+  }
 }
 
-/**
- * Turn a URL into a quoted CSS `url("...")` value, or null when unsafe.
- * Quotes, backslashes and newlines are escaped so the value cannot break
- * out of the declaration (fixes the raw `url(${src})` interpolation in
- * ImageBlock). Never call with an unvalidated URL.
- */
 export function toCssUrl(url) {
   const safe = mediaUrl(url);
   if (!safe) return undefined;
@@ -104,12 +119,10 @@ export function toCssUrl(url) {
   return `url("${escaped}")`;
 }
 
-/** True when a URL is safe to use as an anchor href (same policy as webUrl). */
 export function isSafeHref(value) {
   return webUrl(value) !== null;
 }
 
-/** Backwards-compatible helper: reject anything whose scheme is dangerous. */
 export function hasDangerousScheme(value) {
   if (typeof value !== "string") return true;
   return DANGEROUS_SCHEME_RE.test(deobfuscateScheme(value));
